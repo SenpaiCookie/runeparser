@@ -1,0 +1,15 @@
+.gradle
+build
+.idea/
+.project
+.settings/
+.classpath
+nbactions.xml
+nb-configuration.xml
+nbproject/
+*.class
+*.sqlite3
+*.sqlite3-*
+__pycache__/
+.claude/
+out/
