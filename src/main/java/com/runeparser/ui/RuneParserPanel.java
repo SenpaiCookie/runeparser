@@ -56,7 +56,7 @@ public class RuneParserPanel extends PluginPanel
 	private static final int FULL_WIDTH = 155;
 	private static final int ROW_WIDTH = 138;
 	private static final String UPLOAD_FAILED = "Not uploaded: click to see why";
-	private static final String TURN_ON_FIRST = "Turn on rankings first";
+	private static final String TURN_ON_FIRST = "Turn on the website first";
 	private static final Color MISMATCH_COLOR = new Color(0xE0, 0x90, 0x40);
 	/** Swing needs seconds to lay out the thousands of rows of a long fight. */
 	private static final int MAX_TIMELINE_ROWS = 400;
@@ -68,13 +68,13 @@ public class RuneParserPanel extends PluginPanel
 	private final JPanel listView = new JPanel(new BorderLayout(0, 8));
 	private final Actions actions;
 	private final JLabel help;
-	private final JButton site = new JButton("Open rankings site");
+	private final JButton site = new JButton("Open the website");
 	private final JButton myData = new JButton(MY_DATA);
 	private final JPanel rankingsBanner = new JPanel(new BorderLayout(0, 6));
 	private final JLabel bannerText = text("", Color.WHITE, false);
-	private final JButton turnOn = new JButton("Turn on rankings");
+	private final JButton turnOn = new JButton("Turn on the website");
 	private boolean rankingsOn;
-	/** Rankings were off until just now: the banner says what happens to your next kill, until it's there. */
+	/** The website was off until just now: the banner says what happens to your next kill, until it's there. */
 	private boolean wereOff;
 	private boolean loggedIn;
 	private List<KillRecord> kills = Collections.emptyList();
@@ -136,7 +136,7 @@ public class RuneParserPanel extends PluginPanel
 		clear.addActionListener(e ->
 		{
 			int answer = JOptionPane.showConfirmDialog(this, "<html>Delete all saved kills and raids for this account?<br>"
-					+ "What you uploaded stays on the rankings: \"My data\" is where you delete that.<br>"
+					+ "What you uploaded stays on the website: \"My data\" is where you delete that.<br>"
 					+ "You won't be able to open or publish hidden kills afterwards.</html>", "RuneParser", JOptionPane.YES_NO_OPTION);
 			if (answer == JOptionPane.YES_OPTION)
 			{
@@ -144,11 +144,11 @@ public class RuneParserPanel extends PluginPanel
 			}
 		});
 
-		site.setToolTipText("See the rankings in your browser");
+		site.setToolTipText("Open RuneParser in your browser");
 		site.addActionListener(e -> actions.openSite());
 		site.setVisible(false);
 
-		myData.setToolTipText("Download or delete everything the rankings server has about you");
+		myData.setToolTipText("Download or delete everything the website has about you");
 		myData.addActionListener(e -> askAboutData());
 		myData.setVisible(false);
 
@@ -163,7 +163,7 @@ public class RuneParserPanel extends PluginPanel
 		header.add(clear, BorderLayout.EAST);
 		header.add(links, BorderLayout.SOUTH);
 
-		help = wrapped("Parse: how many of the other players' best kills you beat, from 0 to 100. "
+		help = wrapped("Click a kill to see what happened. Parse: how many of the other players' best kills it beat, from 0 to 100. "
 			+ "Setup: only players whose gear and stats average within 10% of your DPS.", ColorScheme.LIGHT_GRAY_COLOR);
 
 		turnOn.addActionListener(e -> askToTurnOn());
@@ -194,16 +194,17 @@ public class RuneParserPanel extends PluginPanel
 		showList();
 	}
 
-	/** Asks for both choices at once: a rank needs the player's name too. Nothing is on unless they say so. */
+	/** Asks for both choices at once: the rankings need the player's name too. Nothing is on unless they say so. */
 	private void askToTurnOn()
 	{
-		JCheckBox showName = new JCheckBox("Show my RuneScape name (needed for a rank)");
-		String question = "<html>Send your kills and raids to the rankings server?<br><br>"
+		JCheckBox showName = new JCheckBox("Show my RuneScape name, to join the rankings too");
+		String question = "<html>Send your kills and raids to the RuneParser website, to watch them back as a replay<br>"
+			+ "and see what to do better?<br><br>"
 			+ RuneParserConfig.UPLOAD_CONTENTS + "<br><br>"
-			+ "Rankings only list players who show their name, which has to fit the official hiscores.<br><br>"
+			+ "The rankings are extra: they only list players who show their name, which has to fit the official hiscores.<br><br>"
 			+ RuneParserConfig.UPLOAD_WARNING + "</html>";
-		String[] choices = {"Turn on rankings", "Cancel"};
-		int answer = JOptionPane.showOptionDialog(this, new Object[]{question, showName}, "RuneParser rankings",
+		String[] choices = {"Turn on the website", "Cancel"};
+		int answer = JOptionPane.showOptionDialog(this, new Object[]{question, showName}, "RuneParser website",
 			JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, choices, choices[1]);
 		if (answer == 0)
 		{
@@ -211,12 +212,12 @@ public class RuneParserPanel extends PluginPanel
 		}
 	}
 
-	/** Also when rankings are off: somebody who stops using them is who wants their data deleted. */
+	/** Also when the website is off: somebody who stops using them is who wants their data deleted. */
 	private void askAboutData()
 	{
-		String question = "<html>Everything the rankings server has about this account:<br>"
+		String question = "<html>Everything the website has about this account:<br>"
 			+ "the kills and raids you uploaded, and your name if you show it."
-			+ (rankingsOn ? "" : "<br><br>Rankings are off, but both of these contact the server.<br>" + RuneParserConfig.UPLOAD_WARNING) + "</html>";
+			+ (rankingsOn ? "" : "<br><br>The website is off, but both of these contact it.<br>" + RuneParserConfig.UPLOAD_WARNING) + "</html>";
 		String[] choices = {"Download it", "Delete it all", "Cancel"};
 		int answer = JOptionPane.showOptionDialog(this, question, "RuneParser: my data", JOptionPane.DEFAULT_OPTION,
 			JOptionPane.PLAIN_MESSAGE, null, choices, choices[2]);
@@ -235,7 +236,7 @@ public class RuneParserPanel extends PluginPanel
 		List<Filepath> chosen = new Filepath.Chooser()
 			.setIsSave()
 			.setAcceptsFiles()
-			.setDialogTitle("Save everything the rankings server has about you")
+			.setDialogTitle("Save everything the website has about you")
 			.addExtensionFilter("Zip file", "zip")
 			.setDefaultExtension("zip")
 			.setFileName("runeparser-data.zip")
@@ -254,9 +255,9 @@ public class RuneParserPanel extends PluginPanel
 
 	private void askToDelete()
 	{
-		String question = "<html>Delete every kill and raid you uploaded from this account, and your name, from the rankings?<br>"
+		String question = "<html>Delete every kill and raid you uploaded from this account, and your name, from the website?<br>"
 			+ "<b>This can't be undone.</b> Nobody can bring it back, and uploading it again isn't possible.<br><br>"
-			+ "Rankings are turned off too, so nothing new is sent until you turn them on again.<br>"
+			+ "The website is turned off too, so nothing new is sent until you turn it on again.<br>"
 			+ "The list in this side panel stays on your computer: \"Clear\" deletes that.</html>";
 		String[] choices = {"Delete it all", "Cancel"};
 		if (JOptionPane.showOptionDialog(this, question, "RuneParser: delete my data", JOptionPane.DEFAULT_OPTION,
@@ -269,9 +270,9 @@ public class RuneParserPanel extends PluginPanel
 	/** What to say after everything was deleted. */
 	public static String deletedText(DeletedData deleted)
 	{
-		String what = deleted.getKills() + deleted.getRuns() == 0 ? "There were no kills or raids of this account on the rankings server."
-			: "Deleted from the rankings server: " + count(deleted.getKills(), "kill") + " and " + count(deleted.getRuns(), "raid run") + ".";
-		return what + (deleted.isBanned() ? " The account is still banned." : "") + " Rankings are off.";
+		String what = deleted.getKills() + deleted.getRuns() == 0 ? "There were no kills or raids of this account on the website."
+			: "Deleted from the website: " + count(deleted.getKills(), "kill") + " and " + count(deleted.getRuns(), "raid run") + ".";
+		return what + (deleted.isBanned() ? " The account is still banned." : "") + " Nothing new is sent until you turn it on again.";
 	}
 
 	private static String count(int n, String what)
@@ -301,7 +302,7 @@ public class RuneParserPanel extends PluginPanel
 			rankingsOn = on;
 			wereOff |= !on;
 			bannerText.setText(html(ROW_WIDTH, on ? turnedOnText(showName, delay)
-				: "Rankings are off. Turn them on to upload your next kills. To get a rank you also need to show your name."));
+				: "Click a kill to see what happened, tick by tick. Turn on the website to watch your next ones as a replay too."));
 			turnOn.setVisible(!on);
 			site.setVisible(hasSite);
 			myData.setVisible(hasSite);
@@ -316,9 +317,9 @@ public class RuneParserPanel extends PluginPanel
 	static String turnedOnText(boolean showName, PublishDelay delay)
 	{
 		boolean longerInWilderness = delay.minutesFor(true) > delay.minutesFor(false);
-		return "Rankings are on. Your next kill will be uploaded, and stays hidden from the site for " + delay
+		return "The website is on. You can watch your next kill there right away; other players can't see it for " + delay
 			+ (longerInWilderness ? " (" + PublishDelay.WILDERNESS_MINUTES / 60 + " hours in the Wilderness)." : ".")
-			+ (showName ? "" : " You don't show your name, so it won't get a rank.");
+			+ (showName ? "" : " You don't show your name, so it isn't in the rankings.");
 	}
 
 	private void showBanner()
@@ -642,7 +643,7 @@ public class RuneParserPanel extends PluginPanel
 				break;
 			}
 			if (TimelineEvent.POSITION.equals(event.getType()) || TimelineEvent.NPC.equals(event.getType())
-				|| TimelineEvent.EFFECT.equals(event.getType()))
+				|| TimelineEvent.EFFECT.equals(event.getType()) || TimelineEvent.MISSILE.equals(event.getType()))
 			{
 				// Positions are for the replay on the website
 				continue;
@@ -913,7 +914,7 @@ public class RuneParserPanel extends PluginPanel
 		{
 			ZonedDateTime until = Instant.ofEpochSecond(publicAt).atZone(ZoneId.systemDefault());
 			boolean today = until.toLocalDate().equals(LocalDate.now());
-			lines.add(text("Hidden until " + (today ? TIME_TODAY : TIME).format(until), ColorScheme.LIGHT_GRAY_COLOR, false));
+			lines.add(text("Only you see it until " + (today ? TIME_TODAY : TIME).format(until), ColorScheme.LIGHT_GRAY_COLOR, false));
 		}
 	}
 
@@ -929,14 +930,14 @@ public class RuneParserPanel extends PluginPanel
 		{
 			return;
 		}
-		summary.add(text("Hidden from the site until " + TIME.format(Instant.ofEpochSecond(publicAt)),
+		summary.add(text("Only you see it until " + TIME.format(Instant.ofEpochSecond(publicAt)),
 			ColorScheme.LIGHT_GRAY_COLOR, false));
 		JButton now = new JButton("Publish now");
-		now.setToolTipText(rankingsOn ? "Show this " + what + " on the public rankings site now instead of waiting" : TURN_ON_FIRST);
+		now.setToolTipText(rankingsOn ? "Let everybody see this " + what + " now instead of waiting" : TURN_ON_FIRST);
 		now.setEnabled(rankingsOn);
 		now.addActionListener(e ->
 		{
-			int answer = JOptionPane.showConfirmDialog(this, "Show this " + what + " on the public rankings site now?",
+			int answer = JOptionPane.showConfirmDialog(this, "Let everybody see this " + what + " on the website now?",
 				"RuneParser", JOptionPane.YES_NO_OPTION);
 			if (answer == JOptionPane.YES_OPTION)
 			{
@@ -971,7 +972,7 @@ public class RuneParserPanel extends PluginPanel
 			summary.add(wrapped(why, ColorScheme.PROGRESS_INPROGRESS_COLOR));
 		}
 		JButton again = new JButton("Upload again");
-		again.setToolTipText(rankingsOn ? "Send it to the rankings server again. It's never stored twice" : TURN_ON_FIRST);
+		again.setToolTipText(rankingsOn ? "Send it to the website again. It's never stored twice" : TURN_ON_FIRST);
 		again.setEnabled(rankingsOn);
 		again.addActionListener(e ->
 		{

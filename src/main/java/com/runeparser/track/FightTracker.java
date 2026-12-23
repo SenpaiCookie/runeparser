@@ -39,6 +39,7 @@ import net.runelite.api.Projectile;
 import net.runelite.api.Skill;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.SpotanimID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.util.Text;
@@ -88,6 +89,21 @@ public class FightTracker
 	private static final int REFILL_PERCENT = 50;
 	/** Bork's stun: for this long he has no armour, and most melee attacks can't miss. */
 	private static final int STUN_TICKS = 32;
+	private static final String VORKATH = "Vorkath";
+	/** Vorkath takes half damage from his acid until the last of the fire he shoots every tick after it. */
+	private static final int ACID_PAUSE_TICKS = 3;
+	/** Nothing hurts him from his icy breath until the spawn he spits out is dead; it reaches you by then. */
+	private static final int SPAWN_PHASE_TICKS = 13;
+	/** Blocking a hit with what you hold. Never an attack, whatever lands on the boss right after it. */
+	private static final Set<Integer> FLINCHES = Set.of(
+		AnimationID.HUMAN_DDAGGER_BLOCK, AnimationID.HUMAN_DDAGGER_DEF, AnimationID.HUMAN_DSPEAR_BLOCK, AnimationID.HUMAN_DSPEAR_DEF,
+		AnimationID.HUMAN_SWORD_BLOCK, AnimationID.HUMAN_SWORD_DEF, AnimationID.HUMAN_AXE_BLOCK, AnimationID.HUMAN_AXE_DEF,
+		AnimationID.HUMAN_TRANS_AXE_DEF, AnimationID.HUMAN_BLUNT_BLOCK, AnimationID.HUMAN_BLUNT_DEF,
+		AnimationID.HUMAN_DHSWORD_BLOCK, AnimationID.HUMAN_DHSWORD_DEF, AnimationID.HUMAN_STAFF_BLOCK, AnimationID.HUMAN_STAFF_DEF,
+		AnimationID.HUMAN_STAFFORB_BLOCK, AnimationID.HUMAN_STAFFORB_DEF, AnimationID.HUMAN_UNARMEDBLOCK, AnimationID.HUMAN_UNARMED_DEF,
+		AnimationID.HUMAN_SPEAR_BLOCK, AnimationID.HUMAN_SPEAR_DEF, AnimationID.HUMAN_SCYTHE_BLOCK, AnimationID.HUMAN_SCYTHE_DEF,
+		AnimationID.HUMAN_SHIELD_DEFENCE, AnimationID.HUMAN_ZAMORAKSPEAR_BLOCK, AnimationID.HUMAN_CHINCHOMPA_DEFEND,
+		AnimationID.HUMAN_DINHS_BULWARK_BLOCK, AnimationID.HUMAN_ELDER_MAUL_BLOCK, AnimationID.HUMAN_2H_AXE_DEFEND);
 	/** Bork's armour grows by this much for every quarter of the Smorks' hitpoints that's gone, at most this often. */
 	private static final int ARMOUR_PER_QUARTER = 2;
 	private static final int ARMOUR_QUARTERS = 3;
@@ -243,7 +259,7 @@ public class FightTracker
 			return;
 		}
 		int animation = local.getAnimation();
-		if (animation == -1 || animation == AnimationID.HUMAN_EAT)
+		if (animation == -1 || animation == AnimationID.HUMAN_EAT || FLINCHES.contains(animation))
 		{
 			return;
 		}
@@ -343,7 +359,31 @@ public class FightTracker
 
 	public void onProjectile(Projectile projectile)
 	{
-		incoming.onProjectile(projectile, client.getTickCount());
+		int tick = client.getTickCount();
+		if (isFighting())
+		{
+			session.shieldedUntil = Math.max(session.shieldedUntil, shieldedUntil(projectile.getId(), tick));
+		}
+		TimelineEvent missile = incoming.onProjectile(projectile, tick);
+		if (missile != null && recordingPositions())
+		{
+			session.addEvent(missile);
+		}
+	}
+
+	/** Until when what the boss just fired means that he takes less damage. The game sends it again while it flies. */
+	private int shieldedUntil(int projectile, int tick)
+	{
+		switch (projectile)
+		{
+			case SpotanimID.VORKATH_ACID_TRAVEL:
+			case SpotanimID.VORKATH_AREA_SMALL_TRAVEL:
+				return tick + ACID_PAUSE_TICKS;
+			case SpotanimID.DRAGON_RANGED_ICE_ATTACK:
+				return VORKATH.equalsIgnoreCase(session.boss) ? tick + SPAWN_PHASE_TICKS : Integer.MIN_VALUE;
+			default:
+				return Integer.MIN_VALUE;
+		}
 	}
 
 	public void onGraphicsObject(GraphicsObject graphic)
@@ -527,6 +567,7 @@ public class FightTracker
 				pending.hitpoints = hitpointsLeft(npc, stats, health.fraction);
 				pending.armour = armourOf(fight, stats);
 				pending.stunned = stats.getArmourGrowsWith() != null && tick <= fight.stunnedUntil;
+				pending.shielded = tick <= fight.shieldedUntil;
 			}
 		}
 		pending.hitsplats.add(hitsplat.getAmount());
@@ -789,6 +830,21 @@ public class FightTracker
 		if (find(npc) != null)
 		{
 			bossesHere.add(npc);
+		}
+		followHazard(npc);
+	}
+
+	/** An NPC that becomes something else: a hazard can start as one that isn't. */
+	public void onNpcChanged(NPC npc)
+	{
+		followHazard(npc);
+	}
+
+	private void followHazard(NPC npc)
+	{
+		if (recordingPositions() && PositionRecorder.isHazard(npc))
+		{
+			positions.follow(npc);
 		}
 	}
 
@@ -1236,7 +1292,8 @@ public class FightTracker
 			.npcName(group.npcName)
 			.hpFraction(group.hpFraction)
 			.options(options.get().toBuilder().targetHitpoints(group.hitpoints).flatArmour(group.armour).build())
-			.unmodelled(group.stunned ? "stunned: no armour, and melee can't miss" : null)
+			.unmodelled(group.stunned ? "stunned: no armour, and melee can't miss"
+				: group.shielded ? "he takes less damage during this attack, or none" : null)
 			.protection(snapshot.protection)
 			.hitsplats(group.hitsplats)
 			.attack(attack)
@@ -1321,6 +1378,10 @@ public class FightTracker
 			{
 				continue;
 			}
+			if (isFlinch(snapshot) && !xpSplit.canBeWithoutXp(group.hitsplats))
+			{
+				continue;
+			}
 			if (snapshot.xpTellsItsHits()
 				&& !xpSplit.canBeFrom(snapshot.tick, snapshot.loadout.getStyle().getType(), group.hitsplats))
 			{
@@ -1353,6 +1414,13 @@ public class FightTracker
 			|| swings.getOrDefault(snapshot.loadout.getWeaponKey(), Collections.emptySet()).contains(snapshot.animation));
 	}
 
+	/** Whether an animation looks like no attack: it gave no XP, and this weapon's attacks look different. */
+	private boolean isFlinch(AttackSnapshot snapshot)
+	{
+		return !snapshot.early && snapshot.loadout.getStyle() != null && !wasAttack(snapshot)
+			&& swings.containsKey(snapshot.loadout.getWeaponKey());
+	}
+
 	/**
 	 * A later attack that these hitsplats are more likely from: this one may be a flinch just before it, or an attack
 	 * that never landed. The next one would give its hits to it, and so would every attack after that.
@@ -1363,7 +1431,7 @@ public class FightTracker
 		{
 			return null;
 		}
-		boolean flinch = !snapshot.early && !wasAttack(snapshot) && swings.containsKey(snapshot.loadout.getWeaponKey());
+		boolean flinch = isFlinch(snapshot);
 		boolean neverLanded = snapshot.xpTellsItsHits()
 			&& !xpSplit.explains(snapshot.tick, snapshot.loadout.getStyle().getType(), group.hitsplats);
 		for (AttackSnapshot later : snapshots)
@@ -1469,6 +1537,7 @@ public class FightTracker
 		Integer hitpoints;
 		Integer armour;
 		boolean stunned;
+		boolean shielded;
 		final List<Integer> hitsplats = new ArrayList<>();
 
 		HitGroup(int tick, NPC npc, String name, MonsterStats stats, boolean shield)

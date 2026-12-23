@@ -1,6 +1,7 @@
 package com.runeparser.track;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -50,6 +51,8 @@ class IncomingDamage
 	/** Client cycles (20 ms) per game tick (600 ms). */
 	private static final int CYCLES_PER_TICK = 30;
 	private static final int MAX_TRACKED = 200;
+	/** No projectile is in the air this long; one that says so isn't worth more ticks in the replay. */
+	private static final int MAX_FLIGHT_TICKS = 50;
 	/** This close to you on screen, a projectile is flying over you: they move more than a tile a tick. */
 	private static final int PASSING_DISTANCE = 2 * Perspective.LOCAL_TILE_SIZE;
 
@@ -91,16 +94,20 @@ class IncomingDamage
 			local != null && npc.getInteracting() == local));
 	}
 
-	void onProjectile(Projectile projectile, int tick)
+	/**
+	 * @return an event for the replay the first time something fired at you is seen, else null. What another
+	 * player fires never gets one: it would show where they stand
+	 */
+	TimelineEvent onProjectile(Projectile projectile, int tick)
 	{
 		if (projectiles.containsKey(projectile) || projectiles.size() > MAX_TRACKED)
 		{
-			return;
+			return null;
 		}
 		Player local = client.getLocalPlayer();
 		if (local == null)
 		{
-			return;
+			return null;
 		}
 		Actor target = projectile.getTargetActor();
 		boolean atMe = target == local;
@@ -112,12 +119,36 @@ class IncomingDamage
 		}
 		if (!atMe)
 		{
-			return;
+			return null;
 		}
 		int landTick = tick + (projectile.getRemainingCycles() + CYCLES_PER_TICK - 1) / CYCLES_PER_TICK;
 		Actor source = projectile.getSourceActor();
-		projectiles.put(projectile, new IncomingProjectile(projectile.getId(), landTick,
-			source instanceof NPC ? name((NPC) source) : null));
+		String name = source instanceof NPC ? name((NPC) source) : null;
+		projectiles.put(projectile, new IncomingProjectile(projectile.getId(), landTick, name));
+		if (source instanceof Player)
+		{
+			return null;
+		}
+
+		TimelineEvent event = TimelineEvent.missile(tick, projectile.getId(), name,
+			Math.max(0, Math.min(landTick - tick, MAX_FLIGHT_TICKS)));
+		if (source instanceof NPC)
+		{
+			event.setIndex(((NPC) source).getIndex());
+		}
+		WorldPoint from = projectile.getSourcePoint();
+		if (from != null)
+		{
+			event.setX(from.getX());
+			event.setY(from.getY());
+			event.setPlane(from.getPlane());
+		}
+		WorldPoint to = target == null ? projectile.getTargetPoint() : null;
+		if (to != null)
+		{
+			event.setTiles(Arrays.asList(to.getX(), to.getY()));
+		}
+		return event;
 	}
 
 	void onGraphicsObject(GraphicsObject graphic, int tick)

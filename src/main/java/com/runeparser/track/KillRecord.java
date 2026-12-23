@@ -81,7 +81,7 @@ public class KillRecord
 	private Integer rankPlayers;
 	private Double bracketPercentile;
 	private Integer bracketPlayers;
-	/** Why it has no rank (yet), e.g. "Ranking..."; null once the server answered. */
+	/** Why it has no rank (yet), e.g. "Uploading..."; null once the server answered. */
 	private String rankingStatus;
 	/** The upload didn't get through and can be sent again. */
 	private boolean uploadFailed;

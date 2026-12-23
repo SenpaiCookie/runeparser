@@ -2,13 +2,13 @@
 
 **Watch your own boss kills back, tick by tick, and see what to do better next time.**
 
-![Replay of a Vardorvis kill, seen from above](docs/replay.gif)
+![Replay of a Vardorvis kill, seen from above, with his swinging axes and the head's shot](docs/replay.gif)
 
-RuneParser records your fight and shows it to you once the boss is dead: where you lost ticks, what hit you, which
-prayers were on, and how your DPS compares with what your gear should do. The side panel lists it all; the replay above
-is on the optional website.
+RuneParser records your fight. As soon as the boss is dead you can see where you lost ticks, what hit you, which prayers
+were on, and how your DPS compares with what your gear should do. The side panel lists it all. The replay above is on
+the optional website, where you can open your own kill right away.
 
-![What it cost: 12 hits got past your prayer, 8 ticks without attacking, no thrall for 18 seconds](docs/what-it-cost.png)
+![What to do better: hit by 2 axes, 2 hits got past your prayer, 11 ticks without attacking, no thrall for 23 seconds](docs/what-it-cost.png)
 
 ## In the side panel
 
@@ -36,11 +36,11 @@ attacks, change menus or send input.
 ## Privacy
 
 - Uploading is **off by default**, with RuneLite's warning about third-party servers when you turn it on
-- An upload holds your own kill: boss, time, gear, inventory, levels, prayers and the timeline. About other players it
-  only has how many there were
+- An upload holds your own kill: boss, time, gear, inventory, levels, prayers, and the fight tick by tick with what the
+  boss sent at you and where you both stood. About other players it only has how many there were
 - You're an anonymous id, and not in any ranking, unless you choose to show your name
-- New kills stay hidden for an hour or more unless you publish them sooner. Where you stood is never recorded in the
-  Wilderness
+- Only you can see a new kill for the first hour or longer, unless you publish it sooner. Where you stood is never
+  recorded in the Wilderness
 - **My data** in the side panel downloads or deletes everything you've uploaded
 
 The website isn't public yet. Until it is, uploading only works with a server on your own computer.

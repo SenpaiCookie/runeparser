@@ -43,7 +43,7 @@ public class RaidRecord
 	/* Filled in by the rankings server */
 	private Double rankPercentile;
 	private Integer rankPlayers;
-	/** Why it has no rank (yet), e.g. "Ranking..."; null once the server answered. */
+	/** Why it has no rank (yet), e.g. "Uploading..."; null once the server answered. */
 	private String rankingStatus;
 	/** The upload didn't get through and can be sent again. */
 	private boolean uploadFailed;

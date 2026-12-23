@@ -10,7 +10,10 @@ import net.runelite.api.HeadIcon;
 import net.runelite.api.HitsplatID;
 import net.runelite.api.Projectile;
 import net.runelite.api.Skill;
+import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.AnimationID;
+import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.SpotanimID;
 import net.runelite.api.gameval.SpriteID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
@@ -112,6 +115,55 @@ public class FightTrackerTest
 		assertEquals("unknown", taken.get(0).getCause());
 		assertEquals("projectile", taken.get(1).getCause());
 		assertEquals(Integer.valueOf(4269), taken.get(1).getProjectile());
+	}
+
+	@Test
+	public void aFlyingAxeIsFollowedWithoutTouchingAnyone()
+	{
+		FakeGame.Monster vardorvis = new FakeGame.Monster(NpcID.VARDORVIS, "Vardorvis", 7);
+		FakeGame.Monster axe = new FakeGame.Monster(NpcID.VARDORVIS_BIG_TENTACLE, null, 9);
+		FakeGame.Monster bystander = new FakeGame.Monster(1, "Man", 10);
+		whip(vardorvis, 30);
+		game.tracker.onNpcSpawned(axe.npc);
+		game.tracker.onNpcSpawned(bystander.npc);
+		game.ticks(2);
+		// Lets go on the spot, then flies
+		axe.id = NpcID.VARDORVIS_AXE;
+		game.tracker.onNpcChanged(axe.npc);
+		game.ticks(1);
+		axe.at = new WorldPoint(3203, 3209, 0);
+		game.ticks(1);
+		game.tracker.onNpcDespawned(axe.npc);
+		whip(vardorvis, 25);
+
+		KillRecord kill = finish(vardorvis);
+		List<TimelineEvent> seen = of(kill, TimelineEvent.NPC).stream().filter(e -> e.getIndex() == 9).collect(Collectors.toList());
+		assertEquals(Arrays.asList(12225, 12227, 12227, null), seen.stream().map(TimelineEvent::getId).collect(Collectors.toList()));
+		assertEquals(Integer.valueOf(3203), seen.get(2).getX());
+		assertEquals(Boolean.FALSE, seen.get(3).getOn());
+		assertTrue(of(kill, TimelineEvent.NPC).stream().noneMatch(e -> e.getIndex() == 10));
+		assertTrue("only hazards have their id", of(kill, TimelineEvent.NPC).stream().noneMatch(e -> e.getIndex() == 7 && e.getId() != null));
+	}
+
+	@Test
+	public void whatIsFiredAtYouIsInTheReplayOnce()
+	{
+		whip(graardor, 30);
+		Projectile spell = game.projectile(graardor, 1202);
+		game.tracker.onProjectile(spell);
+		game.ticks(1);
+		game.tracker.onProjectile(spell);
+		whip(graardor, 25);
+
+		List<TimelineEvent> missiles = of(finish(graardor), TimelineEvent.MISSILE);
+		assertEquals(1, missiles.size());
+		TimelineEvent missile = missiles.get(0);
+		assertEquals(Integer.valueOf(1202), missile.getProjectile());
+		assertEquals("General Graardor", missile.getSource());
+		assertEquals(Integer.valueOf(7), missile.getIndex());
+		assertEquals(Integer.valueOf(1), missile.getFlight());
+		assertEquals(Integer.valueOf(3207), missile.getY());
+		assertNull("aimed at you, not at a tile", missile.getTiles());
 	}
 
 	@Test
@@ -723,6 +775,42 @@ public class FightTrackerTest
 		assertEquals(Arrays.asList(-1, 3, 9), attackTicks(kill));
 		assertEquals(Arrays.asList(Arrays.asList(30), Arrays.asList(25), Arrays.asList(20)), hits(kill, true));
 		assertEquals(Arrays.asList(Arrays.asList(3)), hits(kill, false));
+	}
+
+	@Test
+	public void damageRightAfterAFlinchIsSomethingElses()
+	{
+		// Food delays the next attack, so a flinch no longer comes too soon to be one
+		whip(graardor, 30);
+		whip(graardor, 25);
+		game.ticks(2);
+		game.flinch(graardor, 9999);
+		game.ticks(1);
+		// Recoil
+		game.hit(graardor, 1);
+		game.ticks(1);
+		whip(graardor, 20);
+		KillRecord kill = finish(graardor);
+
+		assertEquals(3, attackTicks(kill).size());
+		assertEquals(Arrays.asList(Arrays.asList(30), Arrays.asList(25), Arrays.asList(20)), hits(kill, true));
+		assertEquals(Arrays.asList(Arrays.asList(1)), hits(kill, false));
+	}
+
+	@Test
+	public void whatVorkathTakesDuringHisSpecialsSaysNothingAboutLuck()
+	{
+		FakeGame.Monster vorkath = new FakeGame.Monster(8061, "Vorkath", 5);
+		whip(vorkath, 20);
+		for (int special : new int[]{SpotanimID.VORKATH_ACID_TRAVEL, SpotanimID.VORKATH_AREA_SMALL_TRAVEL, SpotanimID.DRAGON_RANGED_ICE_ATTACK})
+		{
+			game.tracker.onProjectile(game.projectile(vorkath, special));
+			whip(vorkath, 10);
+			game.ticks(15);
+			whip(vorkath, 20);
+		}
+		List<Boolean> modelled = of(finish(vorkath), TimelineEvent.HIT).stream().map(e -> e.getMaxHit() != null).collect(Collectors.toList());
+		assertEquals(Arrays.asList(true, false, true, false, true, false, true), modelled);
 	}
 
 	private static Loadout.LoadoutBuilder crossbows()

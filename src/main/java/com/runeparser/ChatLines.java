@@ -172,7 +172,7 @@ class ChatLines
 
 	void rankingsHint()
 	{
-		send(start().append("Want to see how you rank against other players? Turn on rankings in the RuneParser side panel."));
+		send(start().append("Open the RuneParser side panel to see that fight tick by tick. To watch your next kills as a replay, turn on the website there."));
 	}
 
 	static String raidLabel(RaidRecord record)

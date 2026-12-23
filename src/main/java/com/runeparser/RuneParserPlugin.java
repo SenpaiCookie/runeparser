@@ -36,6 +36,7 @@ import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GraphicsObjectCreated;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.OverheadTextChanged;
@@ -305,6 +306,12 @@ public class RuneParserPlugin extends Plugin
 	}
 
 	@Subscribe
+	public void onNpcChanged(NpcChanged event)
+	{
+		tracker.onNpcChanged(event.getNpc());
+	}
+
+	@Subscribe
 	public void onNpcDespawned(NpcDespawned event)
 	{
 		tracker.onNpcDespawned(event.getNpc());
@@ -439,7 +446,7 @@ public class RuneParserPlugin extends Plugin
 				() ->
 				{
 					panel.setDataBusy(false);
-					panel.showMessage("Everything the rankings server has about you is in " + file.getFileName() + ".");
+					panel.showMessage("Everything the website has about you is in " + file.getFileName() + ".");
 				},
 				error ->
 				{

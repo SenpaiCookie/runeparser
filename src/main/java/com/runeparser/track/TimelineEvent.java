@@ -37,6 +37,8 @@ public class TimelineEvent
 	public static final String NPC = "npc";
 	/** A graphic effect near you, such as a falling rock or a pool. */
 	public static final String EFFECT = "fx";
+	/** Something fired at you, or at your tile or one next to it. */
+	public static final String MISSILE = "missile";
 	/** You died. The kill still counts if your team finishes the boss. */
 	public static final String DEATH = "death";
 	/** An attack on an add ("name"), which isn't one on the boss: only so that its time doesn't look lost. */
@@ -92,14 +94,23 @@ public class TimelineEvent
 	/** Whether that NPC was attacking you, rather than someone else. */
 	private Boolean aimed;
 
-	/* pos, npc and fx: world tile; npc: the NPC's index in the scene, and its name and size the first time */
+	/** missile: how many ticks it takes to land. */
+	private Integer flight;
+
+	/* pos, npc and fx: world tile; missile: the tile it comes from; npc: the NPC's index in the scene, and its
+	   name and size the first time */
 	private Integer x;
 	private Integer y;
 	private Integer plane;
 	private Integer index;
+	/** npc: the NPC id of a boss's hazard, which changes when it does something else (an axe that starts to fly). */
+	private Integer id;
 	private String name;
 	private Integer size;
-	/** fx: every tile the effect appeared on that tick, as x, y pairs (one attack can cover hundreds). */
+	/**
+	 * fx: every tile the effect appeared on that tick, as x, y pairs (one attack can cover hundreds); missile:
+	 * the tile it's aimed at, when that isn't you
+	 */
 	private List<Integer> tiles;
 
 	/* level */
@@ -253,6 +264,15 @@ public class TimelineEvent
 		e.x = x;
 		e.y = y;
 		e.plane = plane;
+		return e;
+	}
+
+	public static TimelineEvent missile(int tick, int projectile, String source, int flight)
+	{
+		TimelineEvent e = of(tick, MISSILE);
+		e.projectile = projectile;
+		e.source = source;
+		e.flight = flight;
 		return e;
 	}
 

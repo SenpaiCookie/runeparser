@@ -48,7 +48,7 @@ public class RankingClient
 	/** Of the server's own words about an upload it refused, which are shown in the side panel. */
 	private static final int MAX_REFUSAL_LENGTH = 120;
 	/** For the player, when {@link #serverAddress} doesn't take the address in the settings. */
-	public static final String BAD_ADDRESS = "the rankings server's address must start with https://, check it in the settings";
+	public static final String BAD_ADDRESS = "the website's address must start with https://, check it in the settings";
 
 	private final OkHttpClient http;
 	private final Gson gson;
@@ -186,7 +186,7 @@ public class RankingClient
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("Download failed", e);
-				onError.accept("the rankings server isn't answering, try again later");
+				onError.accept("the website isn't answering, try again later");
 			}
 
 			@Override
@@ -199,8 +199,8 @@ public class RankingClient
 				}
 				catch (IOException e)
 				{
-					log.debug("Unreadable answer from the rankings server", e);
-					error = "unreadable answer from the rankings server";
+					log.debug("Unreadable answer from the website", e);
+					error = "unreadable answer from the website";
 				}
 				if (error != null)
 				{
@@ -220,7 +220,7 @@ public class RankingClient
 		MediaType type = body.contentType();
 		if (type == null || !"zip".equals(type.subtype()))
 		{
-			return "unreadable answer from the rankings server"; // e.g. the sign-in page of a public network
+			return "unreadable answer from the website"; // e.g. the sign-in page of a public network
 		}
 		try (OutputStream out = file.openOutputStream())
 		{
@@ -268,7 +268,7 @@ public class RankingClient
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("Rankings upload failed", e);
-				onError.accept("the rankings server isn't answering. Your kills are saved, try again later");
+				onError.accept("the website isn't answering. Your kills are saved, try again later");
 			}
 
 			@Override
@@ -281,7 +281,7 @@ public class RankingClient
 					if (r.isSuccessful())
 					{
 						result = gson.fromJson(body.charStream(), resultType);
-						error = result == null ? "empty answer from the rankings server" : null;
+						error = result == null ? "empty answer from the website" : null;
 					}
 					else
 					{
@@ -290,8 +290,8 @@ public class RankingClient
 				}
 				catch (IOException | JsonParseException e)
 				{
-					log.debug("Unreadable answer from the rankings server", e);
-					error = "unreadable answer from the rankings server";
+					log.debug("Unreadable answer from the website", e);
+					error = "unreadable answer from the website";
 				}
 				if (error != null)
 				{
@@ -330,36 +330,36 @@ public class RankingClient
 		if (status == 403 && "not_yours".equals(code))
 		{
 			return "this account uploads from another RuneLite install. Use RuneLite's profile sync, "
-				+ "or ask whoever runs the rankings site to untie it (see Privacy there)";
+				+ "or ask whoever runs the website to untie it (see Privacy there)";
 		}
 		if (status == 400 && "unknown_boss".equals(code))
 		{
-			return "this server has no rankings for this boss";
+			return "the website doesn't know this boss";
 		}
 		if (status == 400)
 		{
-			return reason.isEmpty() ? "the rankings server refused it" : "the rankings server refused it: " + reason;
+			return reason.isEmpty() ? "the website refused it" : "the website refused it: " + reason;
 		}
 		if (status == 401)
 		{
-			return "the rankings server needs a newer version of the plugin. Update RuneParser";
+			return "the website needs a newer version of the plugin. Update RuneParser";
 		}
 		if (status == 404 && "nothing_stored".equals(code))
 		{
-			return "there's nothing about this account on the rankings server";
+			return "there's nothing about this account on the website";
 		}
 		if (status == 404)
 		{
-			return publishing && !reason.isEmpty() ? "it's no longer on the rankings server"
-				: "there's no rankings server at this address, check it in the settings";
+			return publishing && !reason.isEmpty() ? "it's no longer on the website"
+				: "there's no RuneParser website at this address, check it in the settings";
 		}
 		if (status == 413 && "too_much".equals(code))
 		{
-			return "it's too much for one file. Ask whoever runs the rankings site (see Privacy there)";
+			return "it's too much for one file. Ask whoever runs the website (see Privacy there)";
 		}
 		if (status == 413)
 		{
-			return "it's bigger than the rankings server takes";
+			return "it's bigger than the website takes";
 		}
 		if (status == 429 && "too_many_downloads".equals(code))
 		{
@@ -373,17 +373,17 @@ public class RankingClient
 		}
 		if (status == 503)
 		{
-			return "the rankings server is busy, try again in a minute";
+			return "the website is busy, try again in a minute";
 		}
 		if (status >= 500)
 		{
-			return "something went wrong on the rankings server. Your kills are saved, try again later";
+			return "something went wrong on the website. Your kills are saved, try again later";
 		}
 		if (status >= 300 && status < 400)
 		{
-			return "the rankings server has moved: check its address in the settings";
+			return "the website has moved: check its address in the settings";
 		}
-		return "the rankings server answered " + status;
+		return "the website answered " + status;
 	}
 
 	/** The server's answer when it doesn't do what it was asked. */

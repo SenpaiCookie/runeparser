@@ -154,8 +154,8 @@ public class RankingClientTest
 		body = "{\"error\": \"x\", \"code\": \"banned\"}";
 		assertTrue(((String) submit(address)).contains("banned"));
 		body = "<html>a proxy's own page</html>";
-		assertEquals("the rankings server answered 403", submit(address));
-		assertTrue(explain(400, "x", "unknown_boss").contains("no rankings for this boss"));
+		assertEquals("the website answered 403", submit(address));
+		assertTrue(explain(400, "x", "unknown_boss").contains("doesn't know this boss"));
 		assertTrue(explain(401, "x", null).contains("Update RuneParser"));
 		assertTrue(explain(413, "body too large", null).contains("bigger"));
 		assertTrue(explain(429, "x", "too_many_players").contains("tomorrow"));
@@ -182,11 +182,11 @@ public class RankingClientTest
 	{
 		status = 400;
 		body = "{\"error\": \"<html><b>damage</b> must be\\nmore than 0\"}";
-		assertEquals("the rankings server refused it: htmlbdamage/b must bemore than 0", submit(address));
+		assertEquals("the website refused it: htmlbdamage/b must bemore than 0", submit(address));
 		body = "{\"error\": \"" + new String(new char[500]).replace('\0', 'x') + "\"}";
-		assertEquals("the rankings server refused it: ".length() + 120, ((String) submit(address)).length());
+		assertEquals("the website refused it: ".length() + 120, ((String) submit(address)).length());
 		body = "{\"error\": {\"not\": \"text\"}}";
-		assertEquals("the rankings server refused it", submit(address));
+		assertEquals("the website refused it", submit(address));
 	}
 
 	@Test

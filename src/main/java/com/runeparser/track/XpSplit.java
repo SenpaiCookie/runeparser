@@ -196,6 +196,20 @@ final class XpSplit
 		return gained != null && Arrays.stream(skillsFor(type)).anyMatch(skill -> skill != Skill.HITPOINTS && gained.containsKey(skill));
 	}
 
+	/**
+	 * Whether hitsplats can be from an attack that gave no XP. It did no damage then, so one of them is its 0. Big
+	 * ones get the benefit of the doubt: only a thrall's or recoil's are this small.
+	 */
+	boolean canBeWithoutXp(List<Integer> hitsplats)
+	{
+		int sum = 0;
+		for (int hit : hitsplats)
+		{
+			sum += hit;
+		}
+		return !givesXp || sum > SMALL_HIT || hitsplats.contains(0);
+	}
+
 	/** Whether attacks in this fight give XP at all. */
 	boolean givesXp()
 	{

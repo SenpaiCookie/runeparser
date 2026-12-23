@@ -71,9 +71,10 @@ class FakeGame
 	/** A monster in the scene. */
 	static class Monster
 	{
-		final int id;
+		int id;
 		final String name;
 		final int index;
+		WorldPoint at;
 		int combatLevel = 500;
 		int hpPercent = 100;
 		boolean dead;
@@ -89,6 +90,7 @@ class FakeGame
 			this.id = id;
 			this.name = name;
 			this.index = index;
+			this.at = new WorldPoint(3200, 3200 + index, 0);
 			this.npc = fake(NPC.class, method ->
 			{
 				switch (method)
@@ -119,7 +121,7 @@ class FakeGame
 					case "getOverheadSpriteIds":
 						return overheadSprites;
 					case "getWorldLocation":
-						return new WorldPoint(3200, 3200 + index, 0);
+						return at;
 					default:
 						return null;
 				}
@@ -263,8 +265,13 @@ class FakeGame
 	/** An animation that isn't an attack, while you're fighting a monster. */
 	void flinch(Monster monster)
 	{
+		flinch(monster, HUMAN_FLINCH);
+	}
+
+	void flinch(Monster monster, int animation)
+	{
 		int attack = swing;
-		swing = HUMAN_FLINCH;
+		swing = animation;
 		attack(monster);
 		swing = attack;
 	}
@@ -369,6 +376,8 @@ class FakeGame
 					return me;
 				case "getSourceActor":
 					return from.npc;
+				case "getSourcePoint":
+					return from.at;
 				case "getRemainingCycles":
 					return 30;
 				default:

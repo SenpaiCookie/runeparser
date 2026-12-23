@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import net.runelite.api.Client;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.NPC;
@@ -13,12 +14,14 @@ import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.NpcID;
 import net.runelite.client.util.Text;
 
 /**
  * Where you, the boss and the NPCs in the fight stand, tick by tick, for the replay on the website.
  * A position is only recorded when it changes. Only your own position is recorded, never other
- * players'. NPCs are followed once they are hit during the fight or attack you.
+ * players'. NPCs are followed once they are hit during the fight or attack you, and a boss's hazards
+ * as soon as they appear.
  *
  * Coordinates are the game's world coordinates; in an instance they are the instance's own, which is
  * all a replay of one fight needs. Client thread only.
@@ -52,7 +55,22 @@ class PositionRecorder
 		effectsTick = Integer.MIN_VALUE;
 	}
 
-	/** Starts following an NPC (the boss, an add, something attacking you). */
+	/** What a boss sends across the room: it can't be hit and never targets you, so nothing else has it followed. */
+	static boolean isHazard(NPC npc)
+	{
+		switch (npc.getId())
+		{
+			// The tentacle that brings an axe up, and the axe once it flies
+			case NpcID.VARDORVIS_BIG_TENTACLE:
+			case NpcID.VARDORVIS_AXE:
+			case NpcID.VARDORVIS_HEAD_TENTACLE:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/** Starts following an NPC (the boss, an add, something attacking you, a hazard). */
 	void follow(NPC npc)
 	{
 		if (npc != null && !npcs.containsKey(npc.getIndex()) && npcs.size() < MAX_NPCS)
@@ -89,7 +107,8 @@ class PositionRecorder
 		for (Followed followed : npcs.values())
 		{
 			WorldPoint at = followed.npc.getWorldLocation();
-			if (at != null && !at.equals(followed.last))
+			Integer id = followed.hazard ? followed.npc.getId() : null;
+			if (at != null && (!at.equals(followed.last) || !Objects.equals(id, followed.id)))
 			{
 				TimelineEvent event = TimelineEvent.npc(tick, followed.npc.getIndex(), at.getX(), at.getY(), at.getPlane());
 				if (followed.last == null)
@@ -98,6 +117,8 @@ class PositionRecorder
 					event.setName(followed.name);
 					event.setSize(followed.size);
 				}
+				event.setId(id);
+				followed.id = id;
 				followed.last = at;
 				events.add(event);
 			}
@@ -163,7 +184,9 @@ class PositionRecorder
 		final NPC npc;
 		final String name;
 		final int size;
+		final boolean hazard;
 		WorldPoint last;
+		Integer id;
 
 		Followed(NPC npc)
 		{
@@ -172,6 +195,7 @@ class PositionRecorder
 			this.name = raw == null ? null : Text.removeTags(raw);
 			NPCComposition composition = npc.getTransformedComposition();
 			this.size = composition != null ? composition.getSize() : 1;
+			this.hazard = isHazard(npc);
 		}
 	}
 }

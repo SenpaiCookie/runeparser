@@ -17,6 +17,7 @@ import com.runeparser.track.TimelineStore;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,18 +41,20 @@ import okhttp3.HttpUrl;
 @RequiredArgsConstructor
 class Rankings
 {
-	private static final String OFF = "Not uploaded (rankings were off)";
+	private static final String OFF = "Not sent to the website";
 	/** What {@link #OFF} was in records saved by earlier versions. */
-	private static final String OLD_OFF = "Rankings off";
-	private static final String OTHER_WORLD = "Not ranked: not a normal world";
-	private static final String UNKNOWN_BOSS = "Not ranked: no rankings for this boss";
-	private static final String UPLOADING = "Ranking...";
+	private static final Set<String> OLD_OFF = Set.of("Rankings off", "Not uploaded (rankings were off)");
+	private static final String OTHER_WORLD = "Not uploaded: not a normal world";
+	private static final String UNKNOWN_BOSS = "Not uploaded: unknown boss";
+	private static final String UPLOADING = "Uploading...";
+	/** What {@link #UPLOADING} was in records saved by earlier versions. */
+	private static final String OLD_UPLOADING = "Ranking...";
 	private static final String INTERRUPTED = "Upload interrupted";
 	private static final String WAITING_FOR_RAID = "Uploads when the raid is completed";
 	private static final String RAID_NOT_COMPLETED = "Raid not completed: not uploaded";
 	private static final String PARTIAL_RAID = "Not a full run: not uploaded";
-	private static final String DELETED = "Deleted from the rankings";
-	private static final String TURN_ON_FIRST = "rankings are off, turn them on first";
+	private static final String DELETED = "Deleted from the website";
+	private static final String TURN_ON_FIRST = "the website is off, turn it on first";
 	/** This account's secret for uploading, in its RuneLite profile. */
 	private static final String SECRET_KEY = "uploadSecret";
 
@@ -86,7 +89,7 @@ class Rankings
 	{
 		for (KillRecord kill : kills.snapshot())
 		{
-			if (UPLOADING.equals(kill.getRankingStatus()))
+			if (wasUploading(kill.getRankingStatus()))
 			{
 				kill.setRankingStatus(INTERRUPTED);
 				kill.setUploadFailed(true);
@@ -95,23 +98,33 @@ class Rankings
 			{
 				kill.setRankingStatus(RAID_NOT_COMPLETED);
 			}
-			else if (OLD_OFF.equals(kill.getRankingStatus()))
+			else if (isOldOff(kill.getRankingStatus()))
 			{
 				kill.setRankingStatus(OFF);
 			}
 		}
 		for (RaidRecord run : raids.snapshot())
 		{
-			if (UPLOADING.equals(run.getRankingStatus()))
+			if (wasUploading(run.getRankingStatus()))
 			{
 				run.setRankingStatus(INTERRUPTED);
 				run.setUploadFailed(true);
 			}
-			else if (OLD_OFF.equals(run.getRankingStatus()))
+			else if (isOldOff(run.getRankingStatus()))
 			{
 				run.setRankingStatus(OFF);
 			}
 		}
+	}
+
+	private static boolean wasUploading(String saved)
+	{
+		return UPLOADING.equals(saved) || OLD_UPLOADING.equals(saved);
+	}
+
+	private static boolean isOldOff(String saved)
+	{
+		return saved != null && OLD_OFF.contains(saved);
 	}
 
 	/** Puts a kill that was loaded again in the place of the same one that is waiting for its raid, if it is. */
@@ -611,7 +624,7 @@ class Rankings
 	/** @return null when the account whose records these are can't upload now; onError then says why */
 	private Account account(Consumer<String> onError)
 	{
-		if (!isHere("only kills on normal worlds are ranked", onError))
+		if (!isHere("only kills on normal worlds can be uploaded", onError))
 		{
 			return null;
 		}

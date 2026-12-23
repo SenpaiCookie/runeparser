@@ -53,6 +53,8 @@ final class FightSession
 	final Map<Integer, MonsterStats> shouted = new HashMap<>();
 	/** Until this tick the boss is stunned, and without its armour (Bork). */
 	int stunnedUntil = Integer.MIN_VALUE;
+	/** Until this tick the boss takes less damage than your setup does, or none (Vorkath's specials). */
+	int shieldedUntil = Integer.MIN_VALUE;
 	/** Ids of other players seen attacking the boss; only counted, never stored or sent. */
 	final Set<Integer> otherPlayers = new HashSet<>();
 	/** Hitsplat type -> {count, total}, for the debug log. */

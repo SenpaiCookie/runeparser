@@ -41,7 +41,7 @@ import org.junit.Test;
 /** What is uploaded and what isn't, without a game or a server: anything that reaches the server fails the test. */
 public class RankingsTest
 {
-	private static final String OFF = "Not uploaded (rankings were off)";
+	private static final String OFF = "Not sent to the website";
 	private static final String WAITING = "Uploads when the raid is completed";
 	private static final String NOT_COMPLETED = "Raid not completed: not uploaded";
 
@@ -218,7 +218,7 @@ public class RankingsTest
 		run.setServerRaidId(8L);
 		rankings.publish(kill, answers::add);
 		rankings.publish(run, answers::add);
-		assertEquals(Arrays.asList("rankings are off, turn them on first", "rankings are off, turn them on first"), answers);
+		assertEquals(Arrays.asList("the website is off, turn it on first", "the website is off, turn it on first"), answers);
 	}
 
 	@Test
@@ -287,7 +287,7 @@ public class RankingsTest
 		KillRecord kill = maiden("a");
 		kill.setRankingStatus("Rankings off");
 		RaidRecord run = run();
-		run.setRankingStatus("Rankings off");
+		run.setRankingStatus("Not uploaded (rankings were off)");
 		KillRecord interrupted = maiden("b");
 		interrupted.setRankingStatus("Ranking...");
 		rankings.settleInterrupted();
@@ -357,9 +357,9 @@ public class RankingsTest
 		clean.setId("a");
 		clean.setBoss(kill.getBoss());
 		clean.setRaid(kill.getRaid());
-		clean.setRankingStatus("Deleted from the rankings");
+		clean.setRankingStatus("Deleted from the website");
 		assertEquals(clean, kill);
-		assertEquals("Deleted from the rankings", run.getRankingStatus());
+		assertEquals("Deleted from the website", run.getRankingStatus());
 		assertNull(run.getServerRaidId());
 		assertNull(run.getViewKey());
 		assertNull(run.getSplitPercentiles());
@@ -382,7 +382,7 @@ public class RankingsTest
 	public void deletingWaitsForAnUploadThatIsUnderWay()
 	{
 		KillRecord kill = maiden("a");
-		kill.setRankingStatus("Ranking...");
+		kill.setRankingStatus("Uploading...");
 		delete();
 		assertEquals(Collections.singletonList("a kill is still being uploaded, try again in a moment"), answers);
 		assertTrue(deleting.isEmpty());
