@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
 import net.runelite.api.Client;
 import net.runelite.api.GameObject;
@@ -42,6 +43,7 @@ import net.runelite.client.util.Text;
  *
  * Only recorded for the post-fight timeline; nothing is shown during the fight. Client thread only.
  */
+@Slf4j
 class IncomingDamage
 {
 	/** An NPC's attack animation can show this many ticks before its hitsplat. */
@@ -130,6 +132,8 @@ class IncomingDamage
 			return null;
 		}
 
+		log.debug("Projectile {} flies from cycle {} to {}, now {}", projectile.getId(), projectile.getStartCycle(), projectile.getEndCycle(),
+			client.getGameCycle());
 		TimelineEvent event = TimelineEvent.missile(tick, projectile.getId(), name,
 			Math.max(0, Math.min(landTick - tick, MAX_FLIGHT_TICKS)));
 		if (source instanceof NPC)

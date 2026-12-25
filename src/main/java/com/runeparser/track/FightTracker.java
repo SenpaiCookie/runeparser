@@ -20,10 +20,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
 import net.runelite.api.ChatMessageType;
@@ -67,6 +69,8 @@ import net.runelite.client.util.Text;
 public class FightTracker
 {
 	private static final int SESSION_TIMEOUT_TICKS = 100;
+	/** As long as the game keeps you from logging out after a fight. */
+	private static final int COMBAT_TICKS = 16;
 	/** Puzzle rooms have long gaps between hits (Het's seal is only open now and then). */
 	private static final int ROOM_TIMEOUT_TICKS = 500;
 	/**
@@ -74,6 +78,8 @@ public class FightTracker
 	 * (Brutus) send them a few seconds after they're gone.
 	 */
 	private static final int DEATH_GRACE_TICKS = 10;
+	/** Dying sooner than this after the first hit says nothing about a fight. */
+	private static final int SHORTEST_FAILED_TICKS = 3;
 	/** Once the kill count arrives, how long to wait for the duration message that follows it. */
 	private static final int KILL_COUNT_GRACE_TICKS = 2;
 	/** A kill count this soon after a kill was recorded belongs to that kill, not the next fight. */
@@ -121,6 +127,11 @@ public class FightTracker
 	private final Consumer<KillRecord> onKill;
 	private final IncomingDamage incoming;
 	private final PositionRecorder positions;
+	private final ArenaReader arena;
+	private final LookRecorder looks;
+	private final LeadIn leadIn;
+	/** Null when nobody wants to keep the rooms. */
+	private SceneryReader scenery;
 	private final XpSplit xpSplit = new XpSplit();
 	private final AttackScorer scorer;
 	/** Set when a fight starts, until everyone's starting position is recorded. */
@@ -147,6 +158,7 @@ public class FightTracker
 	private final Set<String> learnedBosses = new HashSet<>();
 	private Consumer<String> raidListener;
 	private Consumer<KillRecord> updateListener;
+	private Consumer<LiveFight> startListener;
 	private KillRecord lastRecord;
 	private int lastRecordTick;
 	/** The boss of the last recorded kill if its body is still there: a hit that lands late isn't a new fight. */
@@ -155,7 +167,7 @@ public class FightTracker
 	private Double earlyDuration;
 	private int earlyDurationTick = Integer.MIN_VALUE / 2;
 
-	public FightTracker(Client client, LoadoutCapture capture, TimelineRecorder recorder, MonsterRepository monsters,
+	public FightTracker(Client client, LoadoutCapture capture, TimelineRecorder recorder, ItemNames items, MonsterRepository monsters,
 		Supplier<CalcOptions> options, Consumer<KillRecord> onKill)
 	{
 		this.client = client;
@@ -166,7 +178,24 @@ public class FightTracker
 		this.onKill = onKill;
 		this.incoming = new IncomingDamage(client);
 		this.positions = new PositionRecorder(client);
+		this.arena = new ArenaReader(client);
+		this.looks = new LookRecorder(client, items);
+		this.leadIn = new LeadIn(client, items);
 		this.scorer = new AttackScorer(monsters);
+	}
+
+	/** @param onRoom gets every room you fight in the first time you do since the client started, with its name */
+	public void setRoomListener(BiConsumer<String, Scenery> onRoom)
+	{
+		scenery = new SceneryReader(client, onRoom);
+	}
+
+	private void resetScenery()
+	{
+		if (scenery != null)
+		{
+			scenery.reset();
+		}
 	}
 
 	/** You logged out or hopped: a boss that already died still counts, any other fight is over. */
@@ -186,6 +215,10 @@ public class FightTracker
 		recorder.reset();
 		incoming.reset();
 		positions.reset();
+		arena.reset();
+		looks.reset();
+		leadIn.reset();
+		resetScenery();
 		positionsPending = false;
 		xpSplit.reset();
 	}
@@ -238,6 +271,17 @@ public class FightTracker
 
 	public void onAnimationChanged(Actor actor)
 	{
+		if (actor instanceof NPC || actor == client.getLocalPlayer())
+		{
+			if (isFighting())
+			{
+				looks.onAnimationChanged(actor);
+			}
+			else
+			{
+				leadIn.onAnimationChanged(actor);
+			}
+		}
 		if (actor instanceof NPC)
 		{
 			NPC npc = (NPC) actor;
@@ -399,10 +443,24 @@ public class FightTracker
 		}
 	}
 
-	/** A fight is going on and its boss is still alive. */
-	private boolean isFighting()
+	/** A fight is going on and its boss is still alive. Also on the tick you die, as the rest of that tick comes after it. */
+	public boolean isFighting()
 	{
-		return session != null && !session.isEnding();
+		return session != null && (!session.isEnding() || (session.died && session.endTick == client.getTickCount()));
+	}
+
+	/**
+	 * You're fighting right now. A fight is kept for longer than this, as a boss can be back after a phase; but with
+	 * the boss gone, or an ordinary monster you haven't hit for a while, there's nothing going on.
+	 */
+	public boolean isInCombat()
+	{
+		if (!isFighting())
+		{
+			return false;
+		}
+		return client.getTickCount() - session.lastActivityTick <= COMBAT_TICKS || monsters.isRoom(session.boss)
+			|| bossesHere.stream().anyMatch(npc -> session.boss.equalsIgnoreCase(targetName(npc)) && isKnownBoss(session.boss));
 	}
 
 	private int timeoutFor(FightSession fight)
@@ -434,7 +492,7 @@ public class FightTracker
 	{
 		if (actor != null && actor == client.getLocalPlayer())
 		{
-			if (session != null && !session.isEnding())
+			if (isFighting())
 			{
 				TimelineEvent taken = incoming.onHitOnMe(hitsplat, client.getTickCount());
 				if (taken != null)
@@ -466,7 +524,7 @@ public class FightTracker
 		if (overTime != null)
 		{
 			// Poison, venom, burn or bleed on the boss; counted as yours only if the kill turns out solo
-			if (inFight && !session.isEnding())
+			if (inFight && isFighting())
 			{
 				int tick = client.getTickCount();
 				session.damageOverTime += hitsplat.getAmount();
@@ -508,6 +566,7 @@ public class FightTracker
 		}
 		fight.lastActivityTick = tick;
 		fight.bossNpc = npc;
+		fight.bossIndex = npc.getIndex();
 		bossesHere.add(npc);
 		if (fight != before)
 		{
@@ -535,6 +594,7 @@ public class FightTracker
 			if (recordingPositions())
 			{
 				record(positions.snapshot(tick));
+				session.addLooks(leadIn.take(positions.followed(), looks));
 			}
 		}
 
@@ -624,7 +684,17 @@ public class FightTracker
 		if (percent != health.percent)
 		{
 			health.percent = percent;
-			fight.addEvent(onNpc(TimelineEvent.hp(tick, percent), npc.getIndex()));
+			TimelineEvent event = onNpc(TimelineEvent.hp(tick, percent), npc.getIndex());
+			if (isOnHealthHud(npc))
+			{
+				int hitpoints = client.getVarbitValue(VarbitID.HPBAR_HUD_BASEHP);
+				if (hitpoints != health.hitpoints)
+				{
+					health.hitpoints = hitpoints;
+					event.setHitpoints(hitpoints);
+				}
+			}
+			fight.addEvent(event);
 		}
 	}
 
@@ -744,6 +814,25 @@ public class FightTracker
 		if (recordingPositions())
 		{
 			record(positions.onGameTick(tick));
+			TimelineEvent room = arena.onGameTick(tick);
+			if (room != null)
+			{
+				session.addEvent(room);
+				LookEvent place = scenery == null ? null : scenery.onArena(tick, room);
+				if (place != null)
+				{
+					session.addLooks(Collections.singletonList(place));
+				}
+			}
+		}
+		if (session != null && !positionsPending && !WILDERNESS.equals(session.category))
+		{
+			// Also once the boss is dead, to see it fall
+			session.addLooks(looks.onGameTick(tick, positions.followed()));
+		}
+		if (!isFighting())
+		{
+			leadIn.onGameTick(tick, bossesToCome());
 		}
 		if (pending != null && pending.tick < tick)
 		{
@@ -771,6 +860,16 @@ public class FightTracker
 			countTeam();
 			noteAway(tick);
 		}
+	}
+
+	/** The bosses here that a fight with a replay can start with. */
+	private List<NPC> bossesToCome()
+	{
+		return bossesHere.stream().filter(npc ->
+		{
+			MonsterStats stats = find(npc);
+			return stats != null && !npc.isDead() && !WILDERNESS.equals(stats.getCategory());
+		}).limit(PositionRecorder.MAX_NPCS).collect(Collectors.toList());
 	}
 
 	/** Keeps track of when there was nothing of the boss to attack, as between two phases. */
@@ -834,6 +933,12 @@ public class FightTracker
 		followHazard(npc);
 	}
 
+	/** An object, wall or piece of floor came or went. */
+	public void onSceneChanged()
+	{
+		arena.onSceneChanged();
+	}
+
 	/** An NPC that becomes something else: a hazard can start as one that isn't. */
 	public void onNpcChanged(NPC npc)
 	{
@@ -851,6 +956,7 @@ public class FightTracker
 	public void onNpcDespawned(NPC npc)
 	{
 		bossesHere.remove(npc);
+		leadIn.onNpcDespawned(npc);
 		if (session != null && session.bossNpc == npc)
 		{
 			// Gone (dead, or you left): its adds no longer belong to this fight
@@ -891,18 +997,29 @@ public class FightTracker
 
 	/**
 	 * You died. With a team the fight goes on, and the kill still counts if they finish the boss (your
-	 * parse just shows the death). Alone, it's a wipe: the attempt is over and isn't logged.
+	 * parse just shows the death). Alone, the fight is over: it's kept as a failed kill, to see what went wrong.
 	 */
 	public void onLocalPlayerDeath()
 	{
-		if (!isFighting())
+		if (!isFighting() || session.died)
 		{
 			return;
 		}
 		int tick = client.getTickCount();
 		flushPending();
 		session.addEvent(TimelineEvent.death(tick));
-		if (session.otherPlayers.isEmpty() && session.othersDamage == 0)
+		if (!session.otherPlayers.isEmpty() || session.othersDamage > 0)
+		{
+			return;
+		}
+		if (isWorthKeeping(session, tick))
+		{
+			log.debug("Died alone fighting {}: a failed kill", session.boss);
+			session.died = true;
+			session.endTick = tick;
+			session.finishTick = tick + DEATH_GRACE_TICKS;
+		}
+		else
 		{
 			log.debug("Died alone fighting {}: dropping the attempt", session.boss);
 			session = null;
@@ -910,9 +1027,20 @@ public class FightTracker
 		}
 	}
 
+	/**
+	 * Whether a fight you died in is kept. Raids only count as full runs, and in the Wilderness another player may have
+	 * killed you, which is nobody's business.
+	 */
+	private boolean isWorthKeeping(FightSession fight, int tick)
+	{
+		return fight.myDamage > 0 && tick - fight.startTick >= SHORTEST_FAILED_TICKS && isKnownBoss(fight.boss) && !monsters.isRoom(fight.boss)
+			&& !RAIDS.contains(fight.category) && !WILDERNESS.equals(fight.category);
+	}
+
 	public void onChatMessage(ChatMessageType type, String message)
 	{
-		if (type != ChatMessageType.GAMEMESSAGE)
+		// The game sends kill counts as spam to players who have them filtered
+		if (type != ChatMessageType.GAMEMESSAGE && type != ChatMessageType.SPAM)
 		{
 			return;
 		}
@@ -970,7 +1098,7 @@ public class FightTracker
 		{
 			markEnded(killCount);
 		}
-		else if (lastRecord != null && lastRecord.getKillCount() == null && lastRecord.getBoss().equalsIgnoreCase(boss)
+		else if (lastRecord != null && !lastRecord.isDied() && lastRecord.getKillCount() == null && lastRecord.getBoss().equalsIgnoreCase(boss)
 			&& tick - lastRecordTick <= LATE_MESSAGE_TICKS)
 		{
 			// The message for a kill we already recorded; the fight going on now is a new one
@@ -1067,8 +1195,20 @@ public class FightTracker
 		if (session == null)
 		{
 			session = new FightSession(boss, tick, System.currentTimeMillis());
+			if (monsters.isKnownBoss(boss))
+			{
+				session.live = LiveFight.start(client, boss);
+				if (startListener != null && !raidBoss)
+				{
+					// A raid's fights go with the raid
+					startListener.accept(session.live);
+				}
+			}
 			pendingAdds.clear();
 			positions.reset();
+			arena.reset();
+			looks.reset();
+			resetScenery();
 			positionsPending = true;
 			xpSplit.newFight();
 			TimelineEvent gear = recorder.gearSnapshot(tick);
@@ -1095,6 +1235,12 @@ public class FightTracker
 			|| tick - session.lastMyHitTick > SWITCH_TARGET_TICKS);
 	}
 
+	/** Called when a fight with a boss outside raids starts. */
+	public void setStartListener(Consumer<LiveFight> startListener)
+	{
+		this.startListener = startListener;
+	}
+
 	/** Called with the raid name whenever a raid boss is hit. */
 	public void setRaidListener(Consumer<String> raidListener)
 	{
@@ -1112,7 +1258,7 @@ public class FightTracker
 		// Awakened DT2 bosses use the normal NPC ids; their hitpoints give them away. The damage they took says
 		// about the same when the game's bar is off, but it's more for one that heals (Vardorvis)
 		return mode != null ? mode
-			: monsters.inferMode(fight.boss, fight.bossHitpoints > 0 ? fight.bossHitpoints : fight.damageByEveryone());
+			: monsters.inferMode(fight.boss, fight.bossHitpoints > 0 ? fight.bossHitpoints : fight.hitpointsByDamage());
 	}
 
 	/** Bosses in the stats table and any name seen in a kill count message. */
@@ -1152,6 +1298,16 @@ public class FightTracker
 	private void markEnded(Integer killCount)
 	{
 		int tick = client.getTickCount();
+		if (session.died)
+		{
+			if (killCount == null)
+			{
+				return;
+			}
+			// The game counts it as a kill: the boss died with you, or right after
+			session.died = false;
+			session.endTick = null;
+		}
 		if (session.endTick == null)
 		{
 			session.endTick = tick;
@@ -1195,7 +1351,10 @@ public class FightTracker
 			finished.addEvent(onNpc(TimelineEvent.hit(late.tick, new ArrayList<>(late.hitsplats), null, null, false), late.npcIndex));
 		}
 		explainXp(finished);
-		finished.noteEmptyBars();
+		if (!finished.died)
+		{
+			finished.noteEmptyBars();
+		}
 
 		String mode = modeOf(finished);
 		finished.score(scorer, mode);
@@ -1210,8 +1369,8 @@ public class FightTracker
 			StringBuilder types = new StringBuilder();
 			finished.hitsplatTypes.forEach((type, seen) ->
 				types.append(' ').append(type).append('=').append(seen[0]).append('/').append(seen[1]));
-			log.debug("{} kill: {} attacks matched, {} other players, hitsplat type=count/total:{}", finished.boss,
-				finished.attackCount(), finished.otherPlayers.size(), types);
+			log.debug("{} {}: {} attacks matched, {} other players, hitsplat type=count/total:{}", finished.boss,
+				finished.died ? "failed kill" : "kill", finished.attackCount(), finished.otherPlayers.size(), types);
 			log.debug("{} kill record {}", finished.boss, record);
 		}
 		lastRecord = record;

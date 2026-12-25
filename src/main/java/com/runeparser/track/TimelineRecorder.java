@@ -33,7 +33,7 @@ import net.runelite.client.util.Text;
 public class TimelineRecorder
 {
 	private static final int EQUIPMENT_SLOTS = 14;
-	private static final int INVENTORY_SLOTS = 28;
+	static final int INVENTORY_SLOTS = 28;
 	private static final String[] SPELLBOOKS = {"Standard", "Ancient", "Lunar", "Arceuus"};
 	/** Rune type and amount of each rune pouch slot (the divine pouch has four, the others three). */
 	private static final int[][] RUNE_POUCH_SLOTS = {

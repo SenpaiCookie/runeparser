@@ -15,8 +15,10 @@ import com.runeparser.rank.RaidRankingResult;
 import com.runeparser.rank.RaidReport;
 import com.runeparser.rank.RankingClient;
 import com.runeparser.rank.RankingResult;
+import com.runeparser.rank.StartResult;
 import com.runeparser.track.KillHistory;
 import com.runeparser.track.KillRecord;
+import com.runeparser.track.LiveFight;
 import com.runeparser.track.RaidHistory;
 import com.runeparser.track.RaidMessages;
 import com.runeparser.track.RaidRecord;
@@ -32,6 +34,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.function.Consumer;
 import net.runelite.api.Client;
+import net.runelite.api.Skill;
 import net.runelite.api.WorldType;
 import net.runelite.client.callback.ClientThread;
 import okhttp3.OkHttpClient;
@@ -51,8 +54,20 @@ public class RankingsTest
 	private final List<String> answers = new ArrayList<>();
 	/** Whose data the server was asked to delete, and what to tell when it has. */
 	private final List<String> deleting = new ArrayList<>();
+	/** What the server was asked to publish in one go, and what to tell when it has. */
+	private final List<String> publishing = new ArrayList<>();
+	/** The failed kills that were sent. */
+	private final List<String> uploaded = new ArrayList<>();
+	private Consumer<PublishResult> onPublished;
+	private Consumer<String> onNotPublished;
 	private Consumer<DeletedData> onDeleted;
 	private Consumer<String> onNotDeleted;
+	/** The fights the server was told of, and what to tell when it has answered. */
+	private final List<String> started = new ArrayList<>();
+	private Consumer<StartResult> onStarted;
+	private Consumer<String> onNotStarted;
+	private KillReport lastReport;
+	private long accountHash = 1;
 	/** Run by hand, as if the game's next tick came. */
 	private final List<Runnable> later = new ArrayList<>();
 	private Rankings rankings;
@@ -61,12 +76,19 @@ public class RankingsTest
 	{
 		boolean on = true;
 		boolean name;
+		boolean failedToo;
 		String server = RuneParserConfig.super.serverUrl();
 
 		@Override
 		public boolean uploadKills()
 		{
 			return on;
+		}
+
+		@Override
+		public boolean uploadFailedKills()
+		{
+			return failedToo;
 		}
 
 		@Override
@@ -87,14 +109,27 @@ public class RankingsTest
 	{
 		// Logged in on a normal world, but the game has no player (yet), as right after you logged out
 		Client client = (Client) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Client.class}, (proxy, method, args) ->
-			"getAccountHash".equals(method.getName()) ? (Object) 1L
+			"getAccountHash".equals(method.getName()) ? (Object) accountHash
 				: "getWorldType".equals(method.getName()) ? EnumSet.of(WorldType.MEMBERS) : null);
 		RankingClient server = new RankingClient(new OkHttpClient(), new Gson())
 		{
 			@Override
+			public void start(String url, String secret, String playerId, String fight, Consumer<StartResult> onResult, Consumer<String> onError)
+			{
+				started.add(fight);
+				onStarted = onResult;
+				onNotStarted = onError;
+			}
+
+			@Override
 			public void submit(String url, String secret, KillReport report, Consumer<RankingResult> onResult, Consumer<String> onError)
 			{
-				throw new AssertionError("uploaded a kill");
+				if (!Boolean.TRUE.equals(report.getDied()))
+				{
+					throw new AssertionError("uploaded a kill");
+				}
+				uploaded.add(report.getClientId());
+				lastReport = report;
 			}
 
 			@Override
@@ -109,6 +144,15 @@ public class RankingsTest
 				Consumer<String> onError)
 			{
 				throw new AssertionError("published");
+			}
+
+			@Override
+			public void publishAll(String url, String secret, String playerId, List<Long> kills, List<Long> raids,
+				Consumer<PublishResult> onResult, Consumer<String> onError)
+			{
+				publishing.add("kills " + kills + " raids " + raids);
+				onPublished = onResult;
+				onNotPublished = onError;
 			}
 
 			@Override
@@ -198,6 +242,27 @@ public class RankingsTest
 		return kill;
 	}
 
+	@Test
+	public void theRoomsOwnDamageIsNoTeamMateInASoloRun()
+	{
+		KillRecord alone = waitingMaiden("a");
+		alone.setTeamSize(1);
+		alone.setOthersDamage(140);
+		settings.on = false;
+		RaidRecord run = run("a");
+		run.setTeamSize(1);
+		rankings.onRaidCompleted(run);
+		assertTrue(alone.isSolo());
+
+		settings.on = true;
+		KillRecord together = waitingMaiden("b");
+		settings.on = false;
+		run = run("b");
+		run.setTeamSize(3);
+		rankings.onRaidCompleted(run);
+		assertFalse(together.isSolo());
+	}
+
 	private RaidRecord run(String... kills)
 	{
 		RaidRecord run = new RaidRecord();
@@ -206,6 +271,137 @@ public class RankingsTest
 		run.setBossKills(Arrays.asList(kills));
 		savedRaids.add(run);
 		return run;
+	}
+
+	/** A failed kill as the plugin handles a new one. */
+	private KillRecord failed(String id)
+	{
+		KillRecord kill = new KillRecord();
+		kill.setId(id);
+		kill.setBoss("Vardorvis");
+		kill.setDied(true);
+		kill.setTimeline(Collections.singletonList(TimelineEvent.death(40)));
+		kill.setRankingStatus(rankings.statusOfNew(kill));
+		kill.setSendable(rankings.isLeftToYou(kill));
+		savedKills.add(kill);
+		rankings.onKill(kill);
+		return kill;
+	}
+
+	private void runLater()
+	{
+		List<Runnable> now = new ArrayList<>(later);
+		later.clear();
+		now.forEach(Runnable::run);
+	}
+
+	private static StartResult ticket(String ticket)
+	{
+		StartResult result = new StartResult();
+		result.setTicket(ticket);
+		return result;
+	}
+
+	@Test
+	public void theWebsiteIsToldOfAFightOnlyWhenItsOn()
+	{
+		LiveFight fight = new LiveFight("Vardorvis", Collections.singletonMap(Skill.ATTACK, 14_000_000));
+		settings.on = false;
+		rankings.onStart(fight);
+		assertTrue(started.isEmpty());
+
+		settings.on = true;
+		accountHash = -1;
+		rankings.onStart(fight);
+		assertTrue("not logged in", started.isEmpty());
+
+		accountHash = 1;
+		rankings.onStart(fight);
+		assertEquals(Collections.singletonList("Vardorvis"), started);
+		onStarted.accept(ticket("first"));
+		assertNull("only on the client thread", fight.getTicket());
+		runLater();
+		assertEquals("first", fight.getTicket());
+	}
+
+	@Test
+	public void aTicketIsAskedForTwiceAtMost()
+	{
+		LiveFight fight = new LiveFight("Vardorvis", Collections.emptyMap());
+		rankings.onStart(fight);
+		for (int i = 0; i < 3; i++)
+		{
+			onNotStarted.accept("no internet");
+			runLater();
+		}
+		assertEquals(Arrays.asList("Vardorvis", "Vardorvis"), started);
+		assertNull(fight.getTicket());
+	}
+
+	@Test
+	public void aKillGoesWithItsTicketAndYourXpOnlyWithYourName()
+	{
+		settings.failedToo = true;
+		KillRecord kill = failedWith("a", "ticket");
+		assertEquals("ticket", lastReport.getTicket());
+		assertNull("it would say who you are", lastReport.getExperience());
+		assertEquals("a second try has it too", "ticket", kill.getTicket());
+	}
+
+	private KillRecord failedWith(String id, String ticket)
+	{
+		KillRecord kill = new KillRecord();
+		kill.setId(id);
+		kill.setBoss("Vardorvis");
+		kill.setDied(true);
+		kill.setTimeline(Collections.singletonList(TimelineEvent.death(40)));
+		LiveFight live = new LiveFight("Vardorvis", Collections.singletonMap(Skill.ATTACK, 14_000_000));
+		live.setTicket(ticket);
+		kill.setLive(live);
+		kill.setExperience(live.experienceByName());
+		kill.setRankingStatus(rankings.statusOfNew(kill));
+		savedKills.add(kill);
+		rankings.onKill(kill);
+		return kill;
+	}
+
+	@Test
+	public void failedKillsStayHereUnlessYouSendThem()
+	{
+		KillRecord kept = failed("a");
+		assertEquals("Only on this computer", kept.getRankingStatus());
+		assertTrue(kept.isSendable());
+		assertEquals(Collections.emptyList(), uploaded);
+
+		// With the website off not even by hand
+		settings.on = false;
+		rankings.send(kept);
+		KillRecord off = failed("b");
+		assertEquals(OFF, off.getRankingStatus());
+		assertTrue(off.isSendable());
+		assertEquals(Collections.emptyList(), uploaded);
+
+		settings.on = true;
+		rankings.send(kept);
+		rankings.send(kept);
+		assertEquals(Collections.singletonList("a"), uploaded);
+		assertFalse(kept.isSendable());
+
+		settings.failedToo = true;
+		assertFalse(failed("c").isSendable());
+		assertEquals(Arrays.asList("a", "c"), uploaded);
+		// A setting for failed kills says nothing about the others
+		assertFalse(rankings.isLeftToYou(maiden("d")));
+	}
+
+	@Test
+	public void theChatSaysHowFarYouGot()
+	{
+		KillRecord kill = failed("a");
+		kill.setDurationSeconds(72);
+		assertEquals("You died to Vardorvis after 1:12. The side panel shows what hit you.", ChatLines.failedSummary(kill));
+		kill.setBossLeft(23);
+		assertEquals("You died to Vardorvis after 1:12, with 23% of its hitpoints left. The side panel shows what hit you.", ChatLines.failedSummary(kill));
 	}
 
 	@Test
@@ -218,7 +414,64 @@ public class RankingsTest
 		run.setServerRaidId(8L);
 		rankings.publish(kill, answers::add);
 		rankings.publish(run, answers::add);
-		assertEquals(Arrays.asList("the website is off, turn it on first", "the website is off, turn it on first"), answers);
+		rankings.publishAll(savedKills, savedRaids, answers::add);
+		assertEquals(Collections.nCopies(3, "the website is off, turn it on first"), answers);
+	}
+
+	private KillRecord hidden(String id, long serverId)
+	{
+		KillRecord kill = maiden(id);
+		kill.setServerKillId(serverId);
+		kill.setPublicAt(System.currentTimeMillis() / 1000 + 3600);
+		return kill;
+	}
+
+	@Test
+	public void everythingHiddenIsPublishedInOneGo()
+	{
+		KillRecord first = hidden("a", 1);
+		KillRecord second = hidden("b", 2);
+		KillRecord inRun = hidden("c", 3);
+		KillRecord gone = hidden("d", 4);
+		KillRecord open = hidden("e", 5);
+		open.setPublicAt(100L);
+		KillRecord notUploaded = maiden("f");
+		KillRecord ofAnotherAccount = hidden("g", 7);
+		savedKills.remove(ofAnotherAccount);
+		RaidRecord run = run("c");
+		run.setServerRaidId(8L);
+		run.setPublicAt(first.getPublicAt());
+		inRun.setRunId("run");
+
+		rankings.publishAll(Arrays.asList(first, second, gone, open, notUploaded, ofAnotherAccount), savedRaids, answers::add);
+		assertEquals(Collections.singletonList("kills [1, 2, 4] raids [8]"), publishing);
+		assertTrue("not before the server did it", PublishDelay.isHidden(first.getPublicAt()) && answers.isEmpty());
+
+		PublishResult result = new Gson().fromJson("{\"publicAt\": 1000, \"kills\": [1, 2], \"raids\": [8]}", PublishResult.class);
+		onPublished.accept(result);
+		later.remove(0).run();
+		for (Long publicAt : Arrays.asList(first.getPublicAt(), second.getPublicAt(), inRun.getPublicAt(), run.getPublicAt()))
+		{
+			assertEquals(Long.valueOf(1000), publicAt);
+		}
+		assertTrue(PublishDelay.isHidden(gone.getPublicAt()));
+		assertEquals(Collections.singletonList("1 of the 4 is no longer on the website"), answers);
+	}
+
+	@Test
+	public void whenPublishingAllFailsEverythingStaysHidden()
+	{
+		KillRecord kill = hidden("a", 1);
+		rankings.publishAll(savedKills, savedRaids, answers::add);
+		onNotPublished.accept("the server can't be reached");
+		later.remove(0).run();
+		assertTrue(PublishDelay.isHidden(kill.getPublicAt()));
+		assertEquals(Collections.singletonList("the server can't be reached"), answers);
+
+		kill.setPublicAt(100L);
+		rankings.publishAll(savedKills, savedRaids, answers::add);
+		assertEquals("nothing left to ask for", 1, publishing.size());
+		assertNull(answers.get(1));
 	}
 
 	@Test

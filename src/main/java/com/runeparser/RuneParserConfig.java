@@ -11,6 +11,7 @@ public interface RuneParserConfig extends Config
 {
 	String GROUP = "runeparser";
 	String UPLOAD_KEY = "uploadKills";
+	String UPLOAD_FAILED_KEY = "uploadFailedKills";
 	String SHOW_NAME_KEY = "showName";
 	String PUBLISH_DELAY_KEY = "publishDelay";
 	String SERVER_KEY = "serverUrl";
@@ -19,9 +20,12 @@ public interface RuneParserConfig extends Config
 	/** What's sent when rankings are on, for the setting and the side panel's question. */
 	String UPLOAD_CONTENTS = "For every kill and raid: the boss, your kill count, time and damage, your gear, inventory,<br>"
 		+ "rune pouch, quiver, spellbook, levels and prayers, and a tick-by-tick timeline of your attacks,<br>"
-		+ "supplies, what the boss sent at you, and where you both stood (never in the Wilderness).<br>"
-		+ "Your account is only an anonymous id, unless you also choose to show your name. Nothing about other players is sent except<br>"
-		+ "how many there were.";
+		+ "supplies, what the boss sent at you, the shape of the room, and where you both stood (never in the Wilderness).<br>"
+		+ "Your account is only an anonymous id, unless you also choose to show your name. With your name, your XP in the combat<br>"
+		+ "skills is sent too, to check it against the hiscores. The website is told when a fight starts, as only kills sent right after<br>"
+		+ "the fight are ranked. Nothing about other players is sent except how many there were.";
+	/** The tiles the replay marks, as last chosen in its window. */
+	String REPLAY_TILES_KEY = "replayTiles";
 	/** Set once the plugin has pointed out the rankings switch in chat. */
 	String RANKINGS_HINT_KEY = "rankingsHintShown";
 
@@ -80,7 +84,7 @@ public interface RuneParserConfig extends Config
 	@ConfigItem(
 		keyName = "historySize",
 		name = "Kills to keep",
-		description = "How many recent kills to keep in the side panel",
+		description = "How many recent kills to keep in the side panel, and as many failed ones",
 		position = 5
 	)
 	@Range(min = 10, max = 200)
@@ -104,6 +108,21 @@ public interface RuneParserConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = UPLOAD_FAILED_KEY,
+		name = "Send failed kills too",
+		description = "Also send the fights you died in, to watch back what went wrong. Once they're public they show on your own page<br>"
+			+ "on the website, never in the rankings. While this is off they stay on this computer, and you can<br>"
+			+ "send a single one yourself from the side panel. Does nothing while \"Send my kills to the website\" is off",
+		warning = UPLOAD_WARNING,
+		position = 12,
+		section = rankingsSection
+	)
+	default boolean uploadFailedKills()
+	{
+		return false;
+	}
+
+	@ConfigItem(
 		keyName = SHOW_NAME_KEY,
 		name = "Show my name on the rankings",
 		description = "Join the rankings, which only list players who show their name. Your RuneScape name is then sent "
@@ -111,7 +130,7 @@ public interface RuneParserConfig extends Config
 			+ "Your earlier uploads get your name too. To hide it, turn this off and upload one more kill; your "
 			+ "kills are then kept but not ranked",
 		warning = UPLOAD_WARNING,
-		position = 12,
+		position = 13,
 		section = rankingsSection
 	)
 	default boolean showName()
@@ -125,7 +144,7 @@ public interface RuneParserConfig extends Config
 		description = "How long other players can't see a new kill on the website, so nobody knows what you are fighting "
 			+ "right now. You can open it yourself right away, and publish it sooner, from the side panel. "
 			+ "Wilderness kills wait at least 6 hours",
-		position = 13,
+		position = 14,
 		section = rankingsSection
 	)
 	default PublishDelay publishDelay()
@@ -136,9 +155,10 @@ public interface RuneParserConfig extends Config
 	@ConfigItem(
 		keyName = SERVER_KEY,
 		name = "Website address",
-		description = "The website your kills are sent to. Its address must start with https:// unless it runs on this computer",
+		description = "The website your kills are sent to. There's no public one yet, so this is one that runs on this computer.<br>"
+			+ "Any other address must start with https://",
 		warning = UPLOAD_WARNING,
-		position = 14,
+		position = 15,
 		section = rankingsSection
 	)
 	default String serverUrl()

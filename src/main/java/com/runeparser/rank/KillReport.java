@@ -3,6 +3,7 @@ package com.runeparser.rank;
 import com.runeparser.track.KillRecord;
 import com.runeparser.track.TimelineEvent;
 import java.util.List;
+import java.util.Map;
 import lombok.Data;
 
 /**
@@ -31,6 +32,14 @@ public class KillReport
 	private boolean solo;
 	/** The game's "Your X kill count is: N" after this kill; null when it didn't say. */
 	private Integer killCount;
+	/** The website's ticket for this fight, see {@link com.runeparser.track.LiveFight}. */
+	private String ticket;
+	/** Your XP when it started, only together with your name: the hiscores have to agree with it. */
+	private Map<String, Integer> experience;
+	/** True for a failed kill, which the server never ranks; not sent for others. */
+	private Boolean died;
+	/** The percentage of its hitpoints the boss had left when you died. */
+	private Integer bossLeft;
 	private double durationSeconds;
 	private boolean officialDuration;
 	private int damage;
@@ -68,6 +77,9 @@ public class KillReport
 		report.setTeamSize(Math.max(1, record.getTeamSize()));
 		report.setSolo(record.isSolo());
 		report.setKillCount(record.getKillCount());
+		report.setTicket(record.getTicket());
+		report.setDied(record.isDied() ? true : null);
+		report.setBossLeft(record.getBossLeft());
 		report.setDurationSeconds(record.getDurationSeconds());
 		report.setOfficialDuration(record.isOfficialDuration());
 		report.setDamage(record.getDamage());

@@ -17,22 +17,31 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import net.runelite.api.ActorSpotAnim;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
+import net.runelite.api.CollisionData;
 import net.runelite.api.Deque;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.Hitsplat;
 import net.runelite.api.HitsplatID;
 import net.runelite.api.IndexedObjectSet;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.IterableHashTable;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
+import net.runelite.api.PlayerComposition;
 import net.runelite.api.Projectile;
+import net.runelite.api.Scene;
 import net.runelite.api.Skill;
+import net.runelite.api.Tile;
 import net.runelite.api.WorldType;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.InventoryID;
 
 /**
  * Plays fights to a {@link FightTracker} without a game: a stand-in for the client that answers what
@@ -55,16 +64,34 @@ class FakeGame
 	Loadout loadout = whip().build();
 	/** The animation you attack with. */
 	int swing = HUMAN_ATTACK;
+	/** Where you stand. */
+	WorldPoint here = new WorldPoint(3200, 3199, 0);
 	final List<KillRecord> kills = new ArrayList<>();
 	final List<RaidRecord> raids = new ArrayList<>();
 	final List<String> raidsNotCompleted = new ArrayList<>();
+	/** What you wear, the way the game keeps it: the same array the whole time. */
+	final int[] wearing = {2048 + 30750, 0, 256 + 18};
+	/** The tile in the scene you clicked to go to, or null. */
+	int[] going;
+	/** What you carry: ids and amounts in turn. */
+	int[] carrying = {};
 	/** Everything in the air. */
 	final List<Projectile> flying = new ArrayList<>();
+	/** The game's map for walking, by tile in the scene. You stand on 50, 50. */
+	int[][] collision;
+	/** What the game draws, by floor and tile in the scene; null for a scene that isn't there. */
+	Tile[][][] tiles;
+	int[][][] heights;
+	/** The rooms that were to be saved. */
+	final Map<String, Scenery> rooms = new HashMap<>();
 	final FightTracker tracker;
 	private final RaidTracker raidTracker;
 
 	private final Map<Skill, Integer> xp = new EnumMap<>(Skill.class);
+	/** What the website was told of. */
+	final List<LiveFight> started = new ArrayList<>();
 	private final Player me;
+	private WorldView view;
 	private Monster target;
 	private int specialEnergy = 1000;
 
@@ -82,6 +109,9 @@ class FakeGame
 		short[] overheadSprites;
 		int[] overheadArchives;
 		int animation = -1;
+		int turned;
+		/** The graphics on it. */
+		final List<ActorSpotAnim> glows = new ArrayList<>();
 		Player attacking;
 		final NPC npc;
 
@@ -116,6 +146,10 @@ class FakeGame
 						return animation;
 					case "getInteracting":
 						return attacking;
+					case "getOrientation":
+						return turned;
+					case "getSpotAnims":
+						return fake(IterableHashTable.class, asked -> "iterator".equals(asked) ? glows.iterator() : null);
 					case "getOverheadArchiveIds":
 						return overheadArchives;
 					case "getOverheadSpriteIds":
@@ -140,17 +174,24 @@ class FakeGame
 				case "getAnimation":
 					return swing;
 				case "getWorldLocation":
-					return new WorldPoint(3200, 3199, 0);
+					return here;
 				case "getLocalLocation":
 					return new LocalPoint(6464, 6464, -1);
+				case "getWorldView":
+					return view;
+				case "getPlayerComposition":
+					return fake(PlayerComposition.class, asked -> "getEquipmentIds".equals(asked) ? wearing
+						: "getColors".equals(asked) ? new int[]{1, 2, 3, 4, 5} : "getTransformedNpcId".equals(asked) ? (Object) (-1) : null);
 				default:
 					return null;
 			}
 		});
 		IndexedObjectSet<?> nobody = fake(IndexedObjectSet.class, method -> "iterator".equals(method) ? Collections.emptyIterator() : null);
-		WorldView view = fake(WorldView.class, method ->
+		view = fake(WorldView.class, method ->
 			"players".equals(method) || "npcs".equals(method) ? nobody : "isInstance".equals(method) ? instance
-				: "getBaseX".equals(method) ? (Object) 3150 : "getBaseY".equals(method) ? (Object) 3149 : null);
+				: "getCollisionMaps".equals(method) ? collisionMaps() : "getBaseX".equals(method) ? (Object) 3150 : "getBaseY".equals(method) ? (Object) 3149
+				: "getSizeX".equals(method) || "getSizeY".equals(method) ? (Object) 104 : "getTileHeights".equals(method) ? heights
+				: "getScene".equals(method) && tiles != null ? fake(Scene.class, asked -> "getTiles".equals(asked) ? tiles : null) : null);
 		Client client = (Client) Proxy.newProxyInstance(FakeGame.class.getClassLoader(), new Class<?>[]{Client.class}, (proxy, method, args) ->
 		{
 			switch (method.getName())
@@ -175,6 +216,12 @@ class FakeGame
 				case "getBoostedSkillLevel":
 				case "getRealSkillLevel":
 					return 99;
+				case "getLocalDestinationLocation":
+					return going == null ? null : LocalPoint.fromScene(going[0], going[1], view);
+				case "getItemContainer":
+					return InventoryID.INV == (Integer) args[0] ? fake(ItemContainer.class, asked -> inventory()) : null;
+				case "getSkillExperience":
+					return xp.getOrDefault((Skill) args[0], 13_034_431);
 				default:
 					return nothing(method);
 			}
@@ -193,11 +240,43 @@ class FakeGame
 				return loadout;
 			}
 		};
-		tracker = new FightTracker(client, capture, new TimelineRecorder(client, new ItemNames(null)), monsters,
+		ItemNames names = new ItemNames(null)
+		{
+			@Override
+			public String name(int itemId)
+			{
+				return "Item " + itemId;
+			}
+
+			@Override
+			public boolean isQuiver(int itemId)
+			{
+				return false;
+			}
+		};
+		tracker = new FightTracker(client, capture, new TimelineRecorder(client, names), names, monsters,
 			() -> CalcOptions.builder().build(), this::onKill);
 		raidTracker = new RaidTracker(client, raids::add, raidsNotCompleted::add, tracker::onRaidCompleted, tracker::isRaidKillPending);
 		raidTracker.clock = () -> millis;
 		tracker.setRaidListener(raidTracker::onRaidActivity);
+		tracker.setStartListener(started::add);
+		tracker.setRoomListener(rooms::put);
+		raidTracker.setStartListener(started::add);
+	}
+
+	private Item[] inventory()
+	{
+		Item[] items = new Item[carrying.length / 2];
+		for (int i = 0; i < items.length; i++)
+		{
+			items[i] = new Item(carrying[i * 2], carrying[i * 2 + 1]);
+		}
+		return items;
+	}
+
+	private CollisionData[] collisionMaps()
+	{
+		return collision == null ? null : new CollisionData[]{fake(CollisionData.class, method -> collision)};
 	}
 
 	private void onKill(KillRecord kill)
@@ -212,7 +291,12 @@ class FakeGame
 	/** A game message in the chatbox. */
 	void say(String message)
 	{
-		tracker.onChatMessage(ChatMessageType.GAMEMESSAGE, message);
+		say(ChatMessageType.GAMEMESSAGE, message);
+	}
+
+	void say(ChatMessageType type, String message)
+	{
+		tracker.onChatMessage(type, message);
 		raidTracker.onChatMessage(message);
 	}
 
@@ -239,7 +323,7 @@ class FakeGame
 
 	static Loadout.LoadoutBuilder shadow()
 	{
-		return whip().weaponCategory(WeaponCategory.TUMEKENS_SHADOW).magicBonus(100).magicDamagePercent(20)
+		return whip().weaponCategory(WeaponCategory.POWERED_STAFF).magicBonus(100).magicDamagePercent(20)
 			.weaponName("Tumeken's shadow").attackSpeed(5);
 	}
 
@@ -415,7 +499,7 @@ class FakeGame
 	}
 
 	@SuppressWarnings("unchecked")
-	private static <T> T fake(Class<T> type, Function<String, Object> answers)
+	static <T> T fake(Class<T> type, Function<String, Object> answers)
 	{
 		return (T) Proxy.newProxyInstance(FakeGame.class.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) ->
 		{

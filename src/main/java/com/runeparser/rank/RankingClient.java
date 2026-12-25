@@ -39,6 +39,8 @@ import okio.BufferedSink;
 public class RankingClient
 {
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+	/** Tells a server what is calling it, and where to find out more. */
+	static final String USER_AGENT = "RuneParser RuneLite plugin (https://github.com/SenpaiCookie/runeparser)";
 	/** The server's answers are a few hundred bytes; never read more than this into memory. */
 	private static final long MAX_ANSWER_BYTES = 256 * 1024;
 	/** The server makes the file with everything about an account first, which takes a while when there are many kills. */
@@ -141,6 +143,19 @@ public class RankingClient
 		return valid;
 	}
 
+	/**
+	 * Tells the server that a fight or raid starts, for the ticket its kill or run has to come with.
+	 *
+	 * @param fight the boss, or the raid
+	 */
+	public void start(String serverUrl, String secret, String playerId, String fight, Consumer<StartResult> onResult, Consumer<String> onError)
+	{
+		Map<String, Object> body = new HashMap<>();
+		body.put("playerId", playerId);
+		body.put("fight", fight);
+		post(serverUrl, secret, "api/live", body, StartResult.class, onResult, onError);
+	}
+
 	/** @param secret this account's secret, from {@link UploadToken#newSecret()} */
 	public void submit(String serverUrl, String secret, KillReport report, Consumer<RankingResult> onResult, Consumer<String> onError)
 	{
@@ -162,6 +177,17 @@ public class RankingClient
 	{
 		post(serverUrl, secret, "api/" + kind + "/" + id + "/publish", Collections.singletonMap("playerId", playerId),
 			PublishResult.class, onResult, onError);
+	}
+
+	/** The same for many of your kills and runs in one go. The answer says which of them the server still had. */
+	public void publishAll(String serverUrl, String secret, String playerId, List<Long> kills, List<Long> raids,
+		Consumer<PublishResult> onResult, Consumer<String> onError)
+	{
+		Map<String, Object> body = new HashMap<>();
+		body.put("playerId", playerId);
+		body.put("kills", kills);
+		body.put("raids", raids);
+		post(serverUrl, secret, "api/account/publish", body, PublishResult.class, onResult, onError);
 	}
 
 	/** Deletes everything the server has about this account. */
@@ -246,6 +272,7 @@ public class RankingClient
 	{
 		return new Request.Builder()
 			.url(base.newBuilder().addPathSegments(path).build())
+			.header("User-Agent", USER_AGENT)
 			.header("Authorization", "Bearer " + UploadToken.forServer(secret, base.host()))
 			.header("Content-Encoding", "gzip")
 			.post(new GzipJson(() -> gson.toJson(body)))

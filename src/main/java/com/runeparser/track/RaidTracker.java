@@ -58,6 +58,7 @@ public class RaidTracker
 	private final BooleanSupplier killPending;
 	/** Doesn't stop while you're logged out, which game ticks do. */
 	LongSupplier clock = System::currentTimeMillis;
+	private Consumer<LiveFight> startListener;
 	private Run run;
 
 	public RaidTracker(Client client, Consumer<RaidRecord> onRaid, Consumer<String> onAbandoned, Consumer<String> onCompleted,
@@ -68,6 +69,12 @@ public class RaidTracker
 		this.onAbandoned = onAbandoned;
 		this.onCompleted = onCompleted;
 		this.killPending = killPending;
+	}
+
+	/** Called when a raid starts, which is when the first thing in it happens. */
+	public void setStartListener(Consumer<LiveFight> startListener)
+	{
+		this.startListener = startListener;
 	}
 
 	/** You logged out or hopped: a raid that was completed is recorded, any other goes on if you're back in time. */
@@ -310,7 +317,11 @@ public class RaidTracker
 		if (run == null)
 		{
 			run = new Run(raid, client.getTickCount(), clock.getAsLong(), client.getAccountHash(),
-				RuneScapeProfileType.getCurrent(client));
+				RuneScapeProfileType.getCurrent(client), LiveFight.start(client, raid));
+			if (startListener != null)
+			{
+				startListener.accept(run.live);
+			}
 		}
 		return run;
 	}
@@ -352,6 +363,8 @@ public class RaidTracker
 		record.setTeamSize(Math.max(1, r.teamSize));
 		record.setTimestamp(r.startMillis);
 		record.setCompletionCount(r.count);
+		record.setLive(r.live);
+		record.setExperience(r.live.experienceByName());
 		record.setChallengeSeconds(r.challenge);
 		record.setDamage(r.damage);
 		record.setBossKills(r.bossKills);
@@ -461,6 +474,7 @@ public class RaidTracker
 		/** Who is in it: another account that logs in doesn't go on with this run. */
 		final long account;
 		final RuneScapeProfileType world;
+		final LiveFight live;
 		/** When you logged out of it, or null while you're logged in. */
 		Long loggedOutMillis;
 		boolean wasLoggedOut;
@@ -481,13 +495,14 @@ public class RaidTracker
 		final List<SplitEvent> splits = new ArrayList<>();
 		final List<String> bossKills = new ArrayList<>();
 
-		Run(String raid, int startTick, long startMillis, long account, RuneScapeProfileType world)
+		Run(String raid, int startTick, long startMillis, long account, RuneScapeProfileType world, LiveFight live)
 		{
 			this.raid = raid;
 			this.startTick = startTick;
 			this.startMillis = startMillis;
 			this.account = account;
 			this.world = world;
+			this.live = live;
 			this.lastEventTick = startTick;
 			this.lastInsideTick = startTick;
 		}

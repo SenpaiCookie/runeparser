@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import net.runelite.api.Client;
 import net.runelite.api.GraphicsObject;
 import net.runelite.api.NPC;
@@ -18,7 +19,7 @@ import net.runelite.api.gameval.NpcID;
 import net.runelite.client.util.Text;
 
 /**
- * Where you, the boss and the NPCs in the fight stand, tick by tick, for the replay on the website.
+ * Where you, the boss and the NPCs in the fight stand, tick by tick, for the replay.
  * A position is only recorded when it changes. Only your own position is recorded, never other
  * players'. NPCs are followed once they are hit during the fight or attack you, and a boss's hazards
  * as soon as they appear.
@@ -29,7 +30,7 @@ import net.runelite.client.util.Text;
 class PositionRecorder
 {
 	/** Enough for a boss and its adds without following a whole room of NPCs. */
-	private static final int MAX_NPCS = 24;
+	static final int MAX_NPCS = 24;
 	/** Effects further away than this can't matter to you. */
 	private static final int EFFECT_RANGE = 12;
 	/** Tiles kept for one effect on one tick; more than any attack covers near you. */
@@ -77,6 +78,12 @@ class PositionRecorder
 		{
 			npcs.put(npc.getIndex(), new Followed(npc));
 		}
+	}
+
+	/** The NPCs that are followed right now. */
+	List<NPC> followed()
+	{
+		return npcs.values().stream().map(followed -> followed.npc).collect(Collectors.toList());
 	}
 
 	/** Everything's position right now, for the start of a fight. */

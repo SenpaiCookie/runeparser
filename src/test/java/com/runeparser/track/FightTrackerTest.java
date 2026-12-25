@@ -1,11 +1,15 @@
 package com.runeparser.track;
 
+import com.google.gson.Gson;
 import com.runeparser.calc.Loadout;
 import com.runeparser.calc.WeaponCategory;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
+import net.runelite.api.ChatMessageType;
+import net.runelite.api.CollisionDataFlag;
 import net.runelite.api.HeadIcon;
 import net.runelite.api.HitsplatID;
 import net.runelite.api.Projectile;
@@ -20,8 +24,10 @@ import net.runelite.api.gameval.VarbitID;
 import org.junit.Before;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /** Whole fights, from the first swing to the saved kill. */
@@ -295,6 +301,15 @@ public class FightTrackerTest
 		obelisk.combatLevel = 0;
 		whip(obelisk, 30);
 		game.die(obelisk);
+		// Each phase dies, and the next one only comes after a while
+		FakeGame.Monster second = new FakeGame.Monster(11754, "Elidinis' Warden", 4);
+		whip(second, 25);
+		game.die(second);
+		FakeGame.Monster downed = new FakeGame.Monster(11758, "Tumeken's Warden", 5);
+		whip(downed, 35);
+		game.die(downed);
+		game.ticks(20);
+		assertEquals("not said in the middle of the fight", 0, game.kills.size());
 		FakeGame.Monster warden = new FakeGame.Monster(11761, "Elidinis' Warden", 2);
 		whip(warden, 40);
 		FakeGame.Monster charging = new FakeGame.Monster(11763, "Elidinis' Warden", 2);
@@ -303,10 +318,10 @@ public class FightTrackerTest
 		KillRecord kill = finish(new FakeGame.Monster(11765, "Elidinis' Warden", 2));
 
 		assertEquals("Wardens", kill.getBoss());
-		assertEquals(70, kill.getDamage());
+		assertEquals(130, kill.getDamage());
 		List<TimelineEvent> attacks = of(kill, TimelineEvent.ATTACK);
-		assertEquals(3, attacks.size());
-		assertEquals("invulnerable while charging", attacks.get(2).getImmune());
+		assertEquals(5, attacks.size());
+		assertEquals("invulnerable while charging", attacks.get(4).getImmune());
 	}
 
 	@Test
@@ -361,6 +376,25 @@ public class FightTrackerTest
 		assertEquals("Awakened", vardorvisTaking(100, 600, 1400).getMode());
 	}
 
+	@Test
+	public void theTimelineSaysHowManyHitpointsTheBossHas()
+	{
+		game.varps.put(VarPlayerID.HPBAR_HUD_NPC, 12223);
+		game.varbits.put(VarbitID.HPBAR_HUD_HP, 500);
+		game.varbits.put(VarbitID.HPBAR_HUD_BASEHP, 700);
+		FakeGame.Monster vardorvis = new FakeGame.Monster(12223, "Vardorvis", 5);
+		whipAt(vardorvis, 90);
+		whipAt(vardorvis, 80);
+		game.varbits.put(VarbitID.HPBAR_HUD_BASEHP, 1400);
+		whipAt(vardorvis, 70);
+		// Somebody else's bar
+		game.varps.put(VarPlayerID.HPBAR_HUD_NPC, 1);
+		game.varbits.put(VarbitID.HPBAR_HUD_BASEHP, 9000);
+		whipAt(vardorvis, 60);
+		assertEquals(Arrays.asList(700, null, 1400, null), of(finish(vardorvis), TimelineEvent.HP).stream().limit(4)
+			.map(TimelineEvent::getHitpoints).collect(Collectors.toList()));
+	}
+
 	/** A kill of Vardorvis with two hits; the bar shows his hitpoints from the second on. */
 	private KillRecord vardorvisTaking(int first, int second, int... hitpoints)
 	{
@@ -378,14 +412,174 @@ public class FightTrackerTest
 		return finish(vardorvis);
 	}
 
-	@Test
-	public void dyingAloneLogsNothing()
+	/** Three hits on this boss, which has this much left after the last, and then you die on the tick of a fourth. */
+	private void dieTo(FakeGame.Monster boss, int hpPercent)
 	{
-		whip(graardor, 30);
+		whip(boss, 30);
+		whip(boss, 20);
+		boss.hpPercent = hpPercent;
+		whip(boss, 25);
+		game.attack(boss);
+		game.xpFor(Skill.ATTACK, 10);
+		game.ticks(1);
+		game.attackedBy(boss, 7018);
+		game.hitMe(41);
 		game.tracker.onLocalPlayerDeath();
+	}
+
+	@Test
+	public void dyingAloneIsAFailedKill()
+	{
+		dieTo(graardor, 23);
+		// What else the game sends on that tick comes after the death, and belongs to the fight
+		game.hit(graardor, 10);
+		game.hitMe(7);
+		game.ticks(2);
+		// The boss goes on hitting where you were, your thrall goes on hitting the boss, and then you come back to life
+		game.hitMe(50);
+		game.hit(graardor, 3);
+		game.tracker.onVarbitChanged(VarbitID.PRAYER_PIETY, 1);
+		game.ticks(12);
+
+		assertEquals(1, game.kills.size());
+		KillRecord failed = game.kills.get(0);
+		assertTrue(failed.isDied());
+		assertEquals(Integer.valueOf(23), failed.getBossLeft());
+		assertNull(failed.getKillCount());
+		assertEquals(85, failed.getDamage());
+		int end = of(failed, TimelineEvent.DEATH).get(0).getTick();
+		assertEquals(1, of(failed, TimelineEvent.DEATH).size());
+		assertEquals(end * 0.6, failed.getDurationSeconds(), 0.01);
+		assertEquals(end, failed.getTimeline().stream().mapToInt(TimelineEvent::getTick).max().getAsInt());
+		assertEquals(Arrays.asList(41, 7), of(failed, TimelineEvent.TAKEN).stream().map(TimelineEvent::getAmount).collect(Collectors.toList()));
+		assertEquals("General Graardor", of(failed, TimelineEvent.TAKEN).get(0).getSource());
+		// The last one still belongs to its attack
+		assertEquals(4, of(failed, TimelineEvent.ATTACK).size());
+		assertEquals(Arrays.asList(Arrays.asList(30), Arrays.asList(20), Arrays.asList(25), Arrays.asList(10)), hits(failed, true));
+	}
+
+	@Test
+	public void theNextTryIsAFightOfItsOwn()
+	{
+		dieTo(graardor, 40);
+		game.ticks(6);
+		// The one that waits for you in a new instance
+		graardor = new FakeGame.Monster(2215, "General Graardor", 9);
+		whip(graardor, 30);
 		game.die(graardor);
 		game.ticks(12);
-		assertTrue(game.kills.isEmpty());
+		assertEquals(Arrays.asList(true, false), game.kills.stream().map(KillRecord::isDied).collect(Collectors.toList()));
+		assertEquals(30, game.kills.get(1).getDamage());
+	}
+
+	@Test
+	public void aKillTheGameCountsIsNoFailedOne()
+	{
+		dieTo(graardor, 1);
+		game.ticks(2);
+		game.say("Your General Graardor kill count is: 12.");
+		game.ticks(12);
+		assertEquals(1, game.kills.size());
+		assertEquals(false, game.kills.get(0).isDied());
+		assertNull(game.kills.get(0).getBossLeft());
+		assertEquals(Integer.valueOf(12), game.kills.get(0).getKillCount());
+	}
+
+	@Test
+	public void aKillCountTheGameSendsAsSpamCounts()
+	{
+		whip(graardor, 200);
+		game.die(graardor);
+		game.say(ChatMessageType.SPAM, "Your General Graardor kill count is: 12.");
+		game.ticks(12);
+		assertEquals(Integer.valueOf(12), game.kills.get(0).getKillCount());
+	}
+
+	private List<String> started()
+	{
+		return game.started.stream().map(LiveFight::getName).collect(Collectors.toList());
+	}
+
+	@Test
+	public void theStartOfAFightIsToldOnce()
+	{
+		whip(graardor, 30);
+		whip(graardor, 30);
+		assertEquals(Collections.singletonList("General Graardor"), started());
+		game.die(graardor);
+		game.ticks(12);
+		KillRecord kill = game.kills.get(0);
+		assertSame(game.started.get(0), kill.getLive());
+		// What it was at the start, for every combat skill
+		assertEquals(Arrays.asList("Attack", "Defence", "Hitpoints", "Magic", "Prayer", "Ranged", "Strength"), new ArrayList<>(kill.getExperience().keySet()));
+	}
+
+	@Test
+	public void theWebsiteOnlyHearsOfBossesItKnows()
+	{
+		whip(new FakeGame.Monster(1, "Some New Boss", 3), 50);
+		assertTrue(started().isEmpty());
+	}
+
+	@Test
+	public void aRaidIsToldOfAndNotItsBosses()
+	{
+		whip(new FakeGame.Monster(11789, "Akkha", 3), 40);
+		assertEquals(Collections.singletonList("Tombs of Amascut"), started());
+	}
+
+	@Test
+	public void aFailedKillOfAnAwakenedBossIsKnownWithoutItsBar()
+	{
+		// 75 of the damage was a twentieth of it: far more than the normal one has
+		FakeGame.Monster vardorvis = new FakeGame.Monster(12223, "Vardorvis", 5);
+		dieTo(vardorvis, 95);
+		game.ticks(12);
+		assertEquals("Awakened", game.kills.get(0).getMode());
+		game.kills.clear();
+		dieTo(new FakeGame.Monster(12223, "Vardorvis", 6), 88);
+		game.ticks(12);
+		assertNull(game.kills.get(0).getMode());
+	}
+
+	@Test
+	public void someDeathsAreNotKept()
+	{
+		// In a raid, which only counts as a full run
+		dieTo(new FakeGame.Monster(11789, "Akkha", 3), 50);
+		// In the Wilderness, where another player may have done it
+		dieTo(new FakeGame.Monster(6609, "Callisto", 8), 50);
+		// An ordinary monster
+		dieTo(new FakeGame.Monster(2216, "Sergeant Strongstack", 8), 50);
+		// Right after your first hit
+		game.attack(graardor);
+		game.ticks(1);
+		game.hit(graardor, 30);
+		game.tracker.onLocalPlayerDeath();
+		// With somebody else on the boss, the fight goes on without you
+		game.ticks(30);
+		graardor = new FakeGame.Monster(2215, "General Graardor", 9);
+		whip(graardor, 30);
+		game.splat(graardor, HitsplatID.DAMAGE_OTHER, 20);
+		dieTo(graardor, 50);
+		game.ticks(150);
+		assertTrue(game.kills.toString(), game.kills.isEmpty());
+	}
+
+	@Test
+	public void failedKillsDontPushOutYourKills()
+	{
+		KillHistory history = new KillHistory(null, new Gson());
+		for (int i = 0; i < 9; i++)
+		{
+			KillRecord record = new KillRecord();
+			record.setId(String.valueOf(i));
+			record.setDied(i % 3 > 0);
+			List<String> dropped = history.add(record, 2);
+			assertEquals(i == 4 ? Arrays.asList("1") : i == 5 ? Arrays.asList("2") : i == 6 ? Arrays.asList("0") : i == 7 ? Arrays.asList("4")
+				: i == 8 ? Arrays.asList("5") : Collections.emptyList(), dropped);
+		}
+		assertEquals(Arrays.asList("8", "7", "6", "3"), history.snapshot().stream().map(KillRecord::getId).collect(Collectors.toList()));
 	}
 
 	@Test
@@ -986,6 +1180,90 @@ public class FightTrackerTest
 		assertEquals(Integer.valueOf(most.get(0) - 4), most.get(1));
 		assertEquals(Integer.valueOf(most.get(0) - 6), most.get(2));
 		assertNull("stunned, he has none", most.get(3));
+	}
+
+	/** A room of 5 by 4 tiles around you, closed off by blocked tiles. */
+	private void buildRoom()
+	{
+		game.collision = new int[104][104];
+		for (int[] column : game.collision)
+		{
+			Arrays.fill(column, CollisionDataFlag.BLOCK_MOVEMENT_FLOOR);
+		}
+		for (int x = 48; x < 53; x++)
+		{
+			Arrays.fill(game.collision[x], 49, 53, 0);
+		}
+	}
+
+	@Test
+	public void theRoomIsReadOnceAndAgainWhenItChanges()
+	{
+		buildRoom();
+		// A pillar, a wall between two tiles, and floor that nobody can get to
+		game.collision[51][51] = CollisionDataFlag.BLOCK_MOVEMENT_OBJECT;
+		game.collision[49][50] = CollisionDataFlag.BLOCK_MOVEMENT_EAST;
+		game.collision[50][50] = CollisionDataFlag.BLOCK_MOVEMENT_WEST;
+		game.collision[48][52] = CollisionDataFlag.BLOCK_MOVEMENT_NORTH;
+		game.collision[60][60] = 0;
+		whip(graardor, 20);
+		game.ticks(5);
+		game.tracker.onSceneChanged();
+		game.ticks(5);
+		// The corner falls away
+		game.collision[52][49] = CollisionDataFlag.BLOCK_MOVEMENT_FLOOR;
+		game.ticks(2);
+		game.tracker.onSceneChanged();
+		game.ticks(2);
+		whip(graardor, 20);
+
+		List<TimelineEvent> rooms = of(finish(graardor), TimelineEvent.ARENA);
+		assertEquals(2, rooms.size());
+		TimelineEvent room = rooms.get(0);
+		assertEquals(Arrays.asList(3198, 3198, 0, 5), Arrays.asList(room.getX(), room.getY(), room.getPlane(), room.getWidth()));
+		assertEquals("11111" + "15111" + "11101" + "11111", room.getFloor());
+		assertEquals("11110" + "15111" + "11101" + "11111", rooms.get(1).getFloor());
+		assertTrue(rooms.get(1).getTick() > room.getTick());
+	}
+
+	@Test
+	public void openGroundIsOnlyReadNearYou()
+	{
+		game.collision = new int[104][104];
+		whip(graardor, 20);
+		TimelineEvent room = of(finish(graardor), TimelineEvent.ARENA).get(0);
+		assertEquals(65, room.getWidth().intValue());
+		assertEquals(65 * 65, room.getFloor().length());
+	}
+
+	@Test
+	public void aFightIsOverSoonAfterTheLastHitOrWhenTheBossIsGone()
+	{
+		assertFalse(game.tracker.isInCombat());
+		// Something on the way to the boss
+		FakeGame.Monster boar = new FakeGame.Monster(12301, "Strangled Boar", 3);
+		game.hit(boar, 1);
+		game.ticks(10);
+		assertTrue(game.tracker.isInCombat());
+		game.tracker.onNpcSpawned(graardor.npc);
+		game.ticks(10);
+		assertFalse("The boss is there, but you haven't started on him", game.tracker.isInCombat());
+
+		whip(graardor, 20);
+		game.ticks(60);
+		assertTrue("Running around for a while", game.tracker.isInCombat());
+		game.tracker.onNpcDespawned(graardor.npc);
+		assertFalse("You left", game.tracker.isInCombat());
+	}
+
+	@Test
+	public void theRoomIsNotRecordedInTheWilderness()
+	{
+		buildRoom();
+		FakeGame.Monster callisto = new FakeGame.Monster(6609, "Callisto", 8);
+		whip(callisto, 20);
+		KillRecord kill = finish(callisto);
+		assertTrue(of(kill, TimelineEvent.ARENA).isEmpty() && of(kill, TimelineEvent.POSITION).isEmpty());
 	}
 
 	@Test

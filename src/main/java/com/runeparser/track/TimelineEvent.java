@@ -35,6 +35,8 @@ public class TimelineEvent
 	public static final String POSITION = "pos";
 	/** The tile an NPC in the fight moved to, or (on = false) that it is gone. */
 	public static final String NPC = "npc";
+	/** The room you fight in: where you can walk and where the walls are. */
+	public static final String ARENA = "arena";
 	/** A graphic effect near you, such as a falling rock or a pool. */
 	public static final String EFFECT = "fx";
 	/** Something fired at you, or at your tile or one next to it. */
@@ -97,6 +99,14 @@ public class TimelineEvent
 	/** missile: how many ticks it takes to land. */
 	private Integer flight;
 
+	/**
+	 * arena: a digit for every tile, row by row from the south-west corner (x, y): 0 when you can't get there, else 1,
+	 * plus 2 for a wall on its north side and 4 for one on its east side
+	 */
+	private String floor;
+	/** arena: the tiles in a row. */
+	private Integer width;
+
 	/* pos, npc and fx: world tile; missile: the tile it comes from; npc: the NPC's index in the scene, and its
 	   name and size the first time */
 	private Integer x;
@@ -131,6 +141,8 @@ public class TimelineEvent
 
 	/* hp */
 	private Integer percent;
+	/** hp: of how many hitpoints that is, when the bar on top of the screen shows it: the first time, and when it changes. */
+	private Integer hitpoints;
 
 	/* gear */
 	private Map<String, String> items;
@@ -244,6 +256,17 @@ public class TimelineEvent
 		e.x = x;
 		e.y = y;
 		e.plane = plane;
+		return e;
+	}
+
+	public static TimelineEvent arena(int tick, int x, int y, int plane, int width, String floor)
+	{
+		TimelineEvent e = of(tick, ARENA);
+		e.x = x;
+		e.y = y;
+		e.plane = plane;
+		e.width = width;
+		e.floor = floor;
 		return e;
 	}
 

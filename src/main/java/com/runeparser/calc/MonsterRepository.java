@@ -193,6 +193,13 @@ public class MonsterRepository
 		return name != null && (byName.containsKey(key(name)) || encounters.contains(key(name)));
 	}
 
+	/** An NPC id of the monster with this name, or null when it isn't in the table. */
+	public Integer idOf(String name)
+	{
+		List<MonsterStats> forms = byName.get(key(name));
+		return forms == null || forms.get(0).getIds().length == 0 ? null : forms.get(0).getIds()[0];
+	}
+
 	public int size()
 	{
 		return byId.size();

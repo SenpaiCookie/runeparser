@@ -77,6 +77,30 @@ public class XpSplitTest
 	}
 
 	@Test
+	public void otherDamageOnTheFirstAttacksDoesNotBlurTheRate()
+	{
+		XpSplit split = new XpSplit();
+		split.setBonus(55.0); // Vardorvis
+		int[] totals = {0, 0};
+		split.onXp(0, Skill.STRENGTH, 0);
+		split.onXp(0, Skill.HITPOINTS, 0);
+
+		// A thrall and recoil land together with the scythe; all of it is found, also the last 1
+		int tick = 10;
+		List<List<Integer>> notMine = new ArrayList<>();
+		for (List<Integer> group : Arrays.asList(hits(16, 0), hits(3, 3), hits(8, 5, 1), hits(31, 0, 2), hits(1, 24, 7)))
+		{
+			int other = group.size() == 2 ? 0 : group.contains(24) || group.contains(8) ? 1 : 2;
+			int xp = giveAt(split, tick, group.stream().mapToInt(Integer::intValue).sum() - other, 55, totals);
+			notMine.add(split.splitOff(group, xp, CombatType.SLASH, true, tick + 1));
+			split.catchUp().forEach(late -> notMine.add(late.hitsplats));
+			tick += 5;
+		}
+		notMine.removeIf(List::isEmpty);
+		assertEquals(Arrays.asList(Arrays.asList(1), Arrays.asList(2), Arrays.asList(1)), notMine);
+	}
+
+	@Test
 	public void theTablesBonusIsUsedOnceTheFightsXpAgreesWithIt()
 	{
 		XpSplit split = new XpSplit();

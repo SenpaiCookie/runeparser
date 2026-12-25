@@ -7,8 +7,14 @@ import static org.junit.Assert.assertTrue;
 import com.google.gson.Gson;
 import com.runeparser.PublishDelay;
 import com.runeparser.rank.DeletedData;
+import com.runeparser.track.KillRecord;
+import com.runeparser.track.RaidRecord;
+import com.runeparser.track.TimelineEvent;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.Test;
 
 public class RuneParserPanelTest
@@ -34,6 +40,44 @@ public class RuneParserPanelTest
 		assertFalse(RuneParserPanel.isWaiting(none, none));
 		// Saved by an earlier version
 		assertFalse(RuneParserPanel.isWaiting(null, null));
+	}
+
+	@Test
+	public void publishingAllSaysHowManyAndWarnsAboutTheWilderness()
+	{
+		KillRecord kill = new KillRecord();
+		KillRecord wilderness = new KillRecord();
+		wilderness.setWilderness(true);
+		List<RaidRecord> noRuns = Collections.emptyList();
+		String one = RuneParserPanel.publishAllQuestion(Collections.singletonList(kill), noRuns);
+		assertTrue(one, one.contains("see 1 kill on the website") && !one.contains("Wilderness"));
+		String all = RuneParserPanel.publishAllQuestion(Arrays.asList(kill, wilderness), Collections.singletonList(new RaidRecord()));
+		assertTrue(all, all.contains("see 2 kills and 1 raid run on") && all.contains("1 from the Wilderness"));
+
+		KillRecord failed = new KillRecord();
+		failed.setDied(true);
+		String some = RuneParserPanel.publishAllQuestion(Arrays.asList(kill, failed), noRuns);
+		assertTrue(some, some.contains("see 2 kills, 1 failed kill among them, on the website"));
+		String only = RuneParserPanel.publishAllQuestion(Collections.singletonList(failed), noRuns);
+		assertTrue(only, only.contains("see 1 kill, which failed, on the website"));
+	}
+
+	@Test
+	public void aFailedKillShowsTheLastHitsThatHurt()
+	{
+		List<TimelineEvent> events = new ArrayList<>();
+		for (int amount : new int[]{9, 0, 8, 7, 0, 6, 5, 41})
+		{
+			events.add(TimelineEvent.taken(events.size(), amount, "damage"));
+		}
+		events.add(TimelineEvent.death(7));
+		assertEquals(Arrays.asList(8, 7, 6, 5, 41), RuneParserPanel.lastHits(events).stream().map(TimelineEvent::getAmount).collect(Collectors.toList()));
+		assertTrue(RuneParserPanel.lastHits(Collections.emptyList()).isEmpty());
+
+		KillRecord failed = new KillRecord();
+		assertEquals("You died", RuneParserPanel.failedLine(failed));
+		failed.setBossLeft(0);
+		assertEquals("You died, boss at 0%", RuneParserPanel.failedLine(failed));
 	}
 
 	@Test

@@ -49,12 +49,11 @@ public enum WeaponCategory
 	THROWN(19, RangedDefenceType.LIGHT, s(RANGED, ACCURATE), s(RANGED, RAPID), null, s(RANGED, LONGRANGE)),
 	WHIP(20, null, s(SLASH, ACCURATE), s(SLASH, CONTROLLED), null, s(SLASH, DEFENSIVE)),
 	BLADED_STAFF(21, null, s(STAB, ACCURATE), s(SLASH, AGGRESSIVE), null, s(CRUSH, DEFENSIVE), s(MAGIC, CASTING), s(MAGIC, DEFENSIVE_CASTING)),
-	POWERED_STAFF(23, null, s(MAGIC, ACCURATE), s(MAGIC, ACCURATE), null, s(MAGIC, LONGRANGE)),
-	/** Tumeken's shadow has a category of its own. */
-	TUMEKENS_SHADOW(29, null, s(MAGIC, ACCURATE), s(MAGIC, ACCURATE), null, s(MAGIC, LONGRANGE)),
-	BANNER(24, null, s(STAB, ACCURATE), s(SLASH, AGGRESSIVE), s(CRUSH, CONTROLLED), s(STAB, DEFENSIVE)),
-	BLUDGEON(26, null, s(CRUSH, AGGRESSIVE), s(CRUSH, AGGRESSIVE), null, s(CRUSH, AGGRESSIVE)),
-	BULWARK(27, null, s(CRUSH, ACCURATE), null, null, null),
+	/** Tridents, the Sanguinesti staff and Tumeken's shadow. */
+	POWERED_STAFF(24, null, s(MAGIC, ACCURATE), s(MAGIC, ACCURATE), null, s(MAGIC, LONGRANGE)),
+	BANNER(25, null, s(STAB, ACCURATE), s(SLASH, AGGRESSIVE), s(CRUSH, CONTROLLED), s(STAB, DEFENSIVE)),
+	BLUDGEON(27, null, s(CRUSH, AGGRESSIVE), s(CRUSH, AGGRESSIVE), null, s(CRUSH, AGGRESSIVE)),
+	BULWARK(28, null, s(CRUSH, ACCURATE), null, null, null),
 	PARTISAN(30, null, s(STAB, ACCURATE), s(STAB, AGGRESSIVE), s(CRUSH, AGGRESSIVE), s(STAB, DEFENSIVE));
 
 	private static final Map<Integer, WeaponCategory> BY_ID = new HashMap<>();
@@ -65,6 +64,9 @@ public enum WeaponCategory
 		{
 			BY_ID.put(category.id, category);
 		}
+		// The game has two more kinds with the same buttons
+		BY_ID.put(29, POWERED_STAFF);
+		BY_ID.put(37, POWERED_STAFF);
 	}
 
 	private final int id;
@@ -97,36 +99,45 @@ public enum WeaponCategory
 	}
 
 	/**
-	 * Whether the game's name for a button's style ("Ranging", "Defensive casting", "Aggressive") is of
-	 * the same kind (melee, ranged or magic) as what we have for it.
+	 * Whether this is the category the game means: its names for the styles of all the buttons ("Accurate", "Ranging",
+	 * "Casting"), null for a button there isn't, have to go with what we have. Looking at just the button in use isn't
+	 * enough, as "Defensive" is on nearly everything.
 	 */
-	public boolean agreesWith(int index, String gameStyle)
+	public boolean agreesWith(String[] gameStyles)
 	{
-		CombatStyle style = styleAt(index);
-		if (style == null)
+		for (int index = 0; index < Math.max(gameStyles.length, styles.length); index++)
 		{
-			return false;
+			CombatStyle style = styleAt(index);
+			String name = index < gameStyles.length ? gameStyles[index] : null;
+			if (style == null ? name != null : name == null || !agrees(style, name.toLowerCase(Locale.ROOT)))
+			{
+				return false;
+			}
 		}
-		String name = gameStyle.toLowerCase(Locale.ROOT);
-		CombatType type = style.getType();
-		if (name.contains("casting"))
-		{
-			return type == CombatType.MAGIC;
-		}
-		if (name.equals("ranging"))
-		{
-			return type == CombatType.RANGED;
-		}
-		if (name.equals("longrange"))
-		{
-			return !type.isMelee();
-		}
-		if (name.equals("aggressive") || name.equals("controlled"))
-		{
-			return type.isMelee();
-		}
-		// "Accurate" and "Defensive" are used for more than one kind
 		return true;
+	}
+
+	private static boolean agrees(CombatStyle style, String name)
+	{
+		CombatType type = style.getType();
+		switch (name)
+		{
+			case "accurate":
+				return type.isMelee() && style.getStance() == ACCURATE;
+			case "aggressive":
+				return type.isMelee() && style.getStance() == AGGRESSIVE;
+			case "controlled":
+				return type.isMelee() && style.getStance() == CONTROLLED;
+			case "defensive":
+				return type.isMelee() ? style.getStance() == DEFENSIVE : type == MAGIC;
+			case "casting":
+				return type == MAGIC;
+			case "ranging":
+			case "longrange":
+				return type == RANGED;
+			default:
+				return false;
+		}
 	}
 
 	public CombatStyle styleAt(int index)

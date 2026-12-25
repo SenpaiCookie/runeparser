@@ -1,15 +1,17 @@
 package com.runeparser.ui;
 
+import com.runeparser.track.Comparison;
 import com.runeparser.track.TimelineEvent;
 import java.awt.Color;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
+import net.runelite.client.ui.ColorScheme;
 
 /**
- * Plain-text descriptions of timeline events for the side panel.
+ * Plain-text descriptions of timeline events for the side panel and the replay.
  */
-final class TimelineText
+public final class TimelineText
 {
 	static final Color SWITCH = new Color(0xFF, 0x98, 0x1F);
 	static final Color ATTACK = Color.WHITE;
@@ -24,8 +26,29 @@ final class TimelineText
 	{
 	}
 
+	/**
+	 * Whether an event says something in words. Where everyone stands and what's in the air is for the map in the
+	 * replay, and your hitpoints and prayer points change all the time.
+	 */
+	public static boolean isInWords(TimelineEvent e)
+	{
+		switch (e.getType())
+		{
+			case TimelineEvent.POSITION:
+			case TimelineEvent.NPC:
+			case TimelineEvent.EFFECT:
+			case TimelineEvent.MISSILE:
+			case TimelineEvent.ARENA:
+				return false;
+			case TimelineEvent.LEVEL:
+				return !"Hitpoints".equals(e.getSkill()) && !"Prayer".equals(e.getSkill());
+			default:
+				return true;
+		}
+	}
+
 	/** Tick to "m:ss.t" from the start of the fight. */
-	static String time(int tick)
+	public static String time(int tick)
 	{
 		double seconds = Math.abs(tick) * 0.6;
 		int whole = (int) Math.floor(seconds + 1e-9);
@@ -39,7 +62,7 @@ final class TimelineText
 	}
 
 	/** @param target the monster an attack was on, or null when that's clear */
-	static String describe(TimelineEvent e, String target)
+	public static String describe(TimelineEvent e, String target)
 	{
 		switch (e.getType())
 		{
@@ -121,7 +144,19 @@ final class TimelineText
 		}
 	}
 
-	static Color color(TimelineEvent e)
+	/** @param verdict null when there was nothing to compare with */
+	public static Color color(Comparison.Verdict verdict)
+	{
+		return verdict == Comparison.Verdict.BETTER ? HIT : verdict == Comparison.Verdict.WORSE ? SWITCH : ColorScheme.LIGHT_GRAY_COLOR;
+	}
+
+	/** What a kill is compared with, in full. */
+	public static String comparedWith(Comparison compared)
+	{
+		return "Usually: the middle one of your " + compared.getKills() + " kills before it, of the same boss in the same kind of team";
+	}
+
+	public static Color color(TimelineEvent e)
 	{
 		switch (e.getType())
 		{
@@ -163,7 +198,7 @@ final class TimelineText
 		return sb.append("</html>").toString();
 	}
 
-	static String escape(String s)
+	public static String escape(String s)
 	{
 		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}

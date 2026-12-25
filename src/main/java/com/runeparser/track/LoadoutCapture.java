@@ -5,6 +5,7 @@ import com.runeparser.calc.Loadout;
 import com.runeparser.calc.Stance;
 import com.runeparser.calc.WeaponCategory;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntFunction;
 import lombok.extern.slf4j.Slf4j;
@@ -68,11 +69,11 @@ public class LoadoutCapture
 		{
 			styleIndex += client.getVarbitValue(VarbitID.AUTOCAST_DEFMODE);
 		}
-		String gameStyle = gameStyle(categoryId, styleIndex);
-		if (category != null && gameStyle != null && !category.agreesWith(styleIndex, gameStyle))
+		String[] gameStyles = category == null ? null : gameStyles(categoryId);
+		if (gameStyles != null && !category.agreesWith(gameStyles))
 		{
 			// The game renumbered or changed this kind of weapon: better no numbers than wrong ones
-			log.debug("Weapon category {} style {} is \"{}\" in the game, not {}", categoryId, styleIndex, gameStyle, category);
+			log.debug("Weapon category {} has the styles {} in the game, which isn't a {}", categoryId, Arrays.toString(gameStyles), category);
 			category = null;
 		}
 		int weaponSpeed = applyEquipment(builder, category);
@@ -87,21 +88,27 @@ public class LoadoutCapture
 		return builder.attackSpeed(speed).build();
 	}
 
-	/** The game's own name for a weapon category's combat style, e.g. "Aggressive"; null when it has none. */
-	private String gameStyle(int categoryId, int styleIndex)
+	/** The game's names for the styles of a weapon's buttons, null for a button there isn't; null when it has none. */
+	private String[] gameStyles(int categoryId)
 	{
 		EnumComposition categories = client.getEnum(EnumID.WEAPON_STYLES);
 		int stylesId = categories == null ? -1 : categories.getIntValue(categoryId);
 		EnumComposition styles = stylesId == -1 ? null : client.getEnum(stylesId);
 		int[] structs = styles == null ? null : styles.getIntVals();
-		if (structs == null || styleIndex < 0 || styleIndex >= structs.length)
+		if (structs == null)
 		{
 			return null;
 		}
-		StructComposition struct = client.getStructComposition(structs[styleIndex]);
-		String name = struct == null ? null : struct.getStringValue(ParamID.ATTACK_STYLE_NAME);
-		return name == null || name.isEmpty() || "Other".equalsIgnoreCase(name) ? null : name;
+		String[] names = new String[structs.length];
+		for (int i = 0; i < structs.length; i++)
+		{
+			StructComposition struct = client.getStructComposition(structs[i]);
+			String name = struct == null ? null : struct.getStringValue(ParamID.ATTACK_STYLE_NAME);
+			names[i] = name == null || name.isEmpty() || "Other".equalsIgnoreCase(name) ? null : name;
+		}
+		return names;
 	}
+
 
 	/**
 	 * @return the weapon's attack speed in ticks, or 0 if unknown

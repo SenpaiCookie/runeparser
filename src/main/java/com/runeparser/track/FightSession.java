@@ -26,12 +26,16 @@ final class FightSession
 	final String boss;
 	final int startTick;
 	final long startMillis;
+	/** For the website, when it's a boss it knows; else null. */
+	LiveFight live;
 	int lastActivityTick;
 	int lastMyHitTick;
 	/** Whether you've hit the boss yourself; other players' hits can start the fight. */
 	boolean joined;
 	/** The boss NPC last hit, until it leaves the scene; while it's there, hitting its adds is part of this fight. */
 	NPC bossNpc;
+	/** The index of the boss NPC last hit, also when it's gone. */
+	int bossIndex;
 	/** There's nothing of the boss to attack right now. */
 	boolean away;
 	/** The boss has an "Attack" option while it can be attacked, so not having it says something. */
@@ -103,6 +107,8 @@ final class FightSession
 		double fraction = 1;
 		/** The last percentage in the timeline. */
 		int percent = -1;
+		/** Of how many hitpoints that is, as last put in the timeline; 0 while the game hasn't shown it. */
+		int hitpoints;
 		/** The last tick its bar was empty, while it isn't sure that this was its hitpoints. */
 		Integer emptyTick;
 		/** The part left of the form that decides its defence, now and when it last changed form. */
@@ -138,8 +144,10 @@ final class FightSession
 		return best;
 	}
 
-	/** Set once the boss died; we wait a few ticks for the kill count and duration messages. */
+	/** Set once the boss died, or you did; we wait a few ticks for the kill count and duration messages. */
 	Integer endTick;
+	/** You died alone, so the boss won. */
+	boolean died;
 	/** Tick to record the kill on, once the messages after the kill have had time to arrive. */
 	int finishTick;
 	Integer killCount;
@@ -147,12 +155,15 @@ final class FightSession
 
 	/** Enough for a long fight without letting a stuck session grow forever. */
 	private static final int MAX_TIMELINE_EVENTS = 10000;
+	/** The same for what everyone looked like. */
+	private static final int MAX_LOOKS = 20000;
 
 	/** Your attacks as they landed; {@link AttackScorer} works out the rest at the end. */
 	private final List<TrackedAttack> tracked = new ArrayList<>();
 	private final List<ObservedAttack> attacks = new ArrayList<>();
 	/** Absolute game ticks until {@link #toRecord()} makes them relative. */
 	private final List<TimelineEvent> timeline = new ArrayList<>();
+	private final List<LookEvent> looks = new ArrayList<>();
 	/** Normal attacks the calculator could model; setup DPS comes from these. */
 	private final Map<String, Integer> weaponUse = new HashMap<>();
 	private final Map<String, Loadout> loadoutByWeapon = new HashMap<>();
@@ -245,6 +256,14 @@ final class FightSession
 		}
 	}
 
+	void addLooks(List<LookEvent> events)
+	{
+		if (looks.size() < MAX_LOOKS)
+		{
+			looks.addAll(events);
+		}
+	}
+
 	List<TrackedAttack> trackedAttacks()
 	{
 		return tracked;
@@ -255,9 +274,36 @@ final class FightSession
 		return tracked.size();
 	}
 
-	int damageByEveryone()
+	/**
+	 * What the boss's hitpoints must be about, going by the damage: all of it when the boss died, else what its bar
+	 * says that the damage was a part of.
+	 */
+	int hitpointsByDamage()
 	{
-		return myDamage + othersDamage;
+		int damage = myDamage + othersDamage;
+		Integer left = died ? bossLeft() : null;
+		return left == null || left >= 100 ? damage : damage * 100 / (100 - left);
+	}
+
+	private List<LookEvent> relativeLooks()
+	{
+		List<LookEvent> events = new ArrayList<>(looks);
+		if (died)
+		{
+			events.removeIf(event -> event.getTick() > endTick);
+		}
+		for (LookEvent event : events)
+		{
+			event.setTick(event.getTick() - startTick);
+		}
+		return events;
+	}
+
+	/** The percentage of its hitpoints the boss had left after the last hit, or null when its bar wasn't seen. */
+	private Integer bossLeft()
+	{
+		Health boss = health.get(bossIndex);
+		return boss == null || boss.percent < 0 ? null : boss.percent;
 	}
 
 	KillRecord toRecord()
@@ -268,6 +314,13 @@ final class FightSession
 
 		// Attacks are logged when their hitsplat lands, so sort them back to the tick they started
 		List<TimelineEvent> events = new ArrayList<>(timeline);
+		if (died)
+		{
+			// Coming back to life changes your gear, prayers and hitpoints
+			events.removeIf(event -> event.getTick() > endTick);
+			record.setDied(true);
+			record.setBossLeft(bossLeft());
+		}
 		for (TimelineEvent event : events)
 		{
 			event.setTick(event.getTick() - startTick);
@@ -275,7 +328,13 @@ final class FightSession
 		events.sort(Comparator.comparingInt(TimelineEvent::getTick));
 		record.setTimeline(events);
 		record.setTimelineEvents(events.size());
+		record.setLooks(relativeLooks());
 		record.setTimestamp(startMillis);
+		if (live != null)
+		{
+			record.setLive(live);
+			record.setExperience(live.experienceByName());
+		}
 		record.setKillCount(killCount);
 
 		int end = endTick != null ? endTick : lastActivityTick;
@@ -301,7 +360,7 @@ final class FightSession
 		}
 
 		// The killing blow is capped by the boss's remaining hitpoints, so it's left out of the luck
-		List<ObservedAttack> counted = attacks.isEmpty() ? attacks : attacks.subList(0, attacks.size() - 1);
+		List<ObservedAttack> counted = attacks.isEmpty() || died ? attacks : attacks.subList(0, attacks.size() - 1);
 		LuckResult luck = LuckCalculator.summarize(counted);
 		record.setAttacksCounted(luck.getAttacksCounted());
 		record.setSpecialAttacks(luck.getSpecialAttacks());

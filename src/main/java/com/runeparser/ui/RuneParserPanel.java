@@ -4,6 +4,7 @@ import com.runeparser.LuckText;
 import com.runeparser.PublishDelay;
 import com.runeparser.RuneParserConfig;
 import com.runeparser.rank.DeletedData;
+import com.runeparser.track.Comparison;
 import com.runeparser.track.DurationParser;
 import com.runeparser.track.KillRecord;
 import com.runeparser.track.RaidRecord;
@@ -24,6 +25,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -60,6 +62,8 @@ public class RuneParserPanel extends PluginPanel
 	private static final Color MISMATCH_COLOR = new Color(0xE0, 0x90, 0x40);
 	/** Swing needs seconds to lay out the thousands of rows of a long fight. */
 	private static final int MAX_TIMELINE_ROWS = 400;
+	/** Of a failed kill: how many of the last hits on you come first. */
+	private static final int LAST_HITS = 5;
 	private static final String MY_DATA = "My data";
 
 	// Unlike in a GridLayout, one tall row doesn't make the others as tall
@@ -70,6 +74,9 @@ public class RuneParserPanel extends PluginPanel
 	private final JLabel help;
 	private final JButton site = new JButton("Open the website");
 	private final JButton myData = new JButton(MY_DATA);
+	private final JButton publishAll = new JButton();
+	/** The server is asked to publish everything right now. */
+	private boolean publishingAll;
 	private final JPanel rankingsBanner = new JPanel(new BorderLayout(0, 6));
 	private final JLabel bannerText = text("", Color.WHITE, false);
 	private final JButton turnOn = new JButton("Turn on the website");
@@ -105,6 +112,9 @@ public class RuneParserPanel extends PluginPanel
 		/** Loads a kill's timeline and passes it to {@link #showTimeline}. */
 		void open(KillRecord record);
 
+		/** Plays a kill back in its own window. */
+		void watch(KillRecord record);
+
 		/** Opens the page on the rankings site. */
 		void openPage(KillRecord record);
 
@@ -114,6 +124,12 @@ public class RuneParserPanel extends PluginPanel
 		void publish(KillRecord record);
 
 		void publish(RaidRecord record);
+
+		/** Makes all of these public now, after the player confirmed it; {@link #publishedAll} follows. */
+		void publishAll(List<KillRecord> kills, List<RaidRecord> runs);
+
+		/** Sends a failed kill that was only kept on this computer. */
+		void send(KillRecord record);
 
 		/** Sends an upload that didn't get through again. */
 		void uploadAgain(KillRecord record);
@@ -180,11 +196,16 @@ public class RuneParserPanel extends PluginPanel
 		top.add(help, BorderLayout.CENTER);
 		top.add(rankingsBanner, BorderLayout.SOUTH);
 
+		publishAll.addActionListener(e -> askToPublishAll());
 		list.setOpaque(false);
 		raidList.setOpaque(false);
+		JPanel publishAndRaids = new JPanel(new BorderLayout(0, 8));
+		publishAndRaids.setOpaque(false);
+		publishAndRaids.add(publishAll, BorderLayout.NORTH);
+		publishAndRaids.add(raidList, BorderLayout.CENTER);
 		JPanel lists = new JPanel(new BorderLayout(0, 8));
 		lists.setOpaque(false);
-		lists.add(raidList, BorderLayout.NORTH);
+		lists.add(publishAndRaids, BorderLayout.NORTH);
 		lists.add(list, BorderLayout.CENTER);
 		listView.setOpaque(false);
 		listView.add(top, BorderLayout.NORTH);
@@ -210,6 +231,76 @@ public class RuneParserPanel extends PluginPanel
 		{
 			actions.enableRankings(showName.isSelected());
 		}
+	}
+
+	private List<KillRecord> hiddenKills()
+	{
+		return kills.stream().filter(kill -> PublishDelay.isHidden(kill.getPublicAt())).collect(Collectors.toList());
+	}
+
+	private List<RaidRecord> hiddenRaids()
+	{
+		return raids.stream().filter(run -> PublishDelay.isHidden(run.getPublicAt())).collect(Collectors.toList());
+	}
+
+	/** The button is only there while something is hidden. */
+	private void showPublishAll()
+	{
+		int hidden = hiddenKills().size() + hiddenRaids().size();
+		publishAll.setVisible(hidden > 0);
+		publishAll.setText(publishingAll ? "Publishing..." : "Publish all (" + hidden + ")");
+		publishAll.setToolTipText(rankingsOn ? "Let everybody see your hidden kills and raids now instead of waiting" : TURN_ON_FIRST);
+		publishAll.setEnabled(rankingsOn && !publishingAll);
+	}
+
+	private void askToPublishAll()
+	{
+		List<KillRecord> hidden = hiddenKills();
+		List<RaidRecord> hiddenRuns = hiddenRaids();
+		if (hidden.isEmpty() && hiddenRuns.isEmpty())
+		{
+			rebuild(); // the last one became public by itself
+			return;
+		}
+		String[] choices = {"Publish all", "Cancel"};
+		if (JOptionPane.showOptionDialog(this, publishAllQuestion(hidden, hiddenRuns), "RuneParser", JOptionPane.DEFAULT_OPTION,
+			JOptionPane.QUESTION_MESSAGE, null, choices, choices[1]) == 0)
+		{
+			publishingAll = true;
+			showPublishAll();
+			actions.publishAll(hidden, hiddenRuns);
+		}
+	}
+
+	static String publishAllQuestion(List<KillRecord> hidden, List<RaidRecord> hiddenRuns)
+	{
+		String what = hiddenRuns.isEmpty() ? count(hidden.size(), "kill") : hidden.isEmpty() ? count(hiddenRuns.size(), "raid run")
+			: count(hidden.size(), "kill") + " and " + count(hiddenRuns.size(), "raid run");
+		int failed = (int) hidden.stream().filter(KillRecord::isDied).count();
+		if (failed > 0)
+		{
+			what += failed == hidden.size() && hiddenRuns.isEmpty() ? (failed == 1 ? ", which failed," : ", which all failed,")
+				: ", " + count(failed, "failed kill") + " among them,";
+		}
+		long wilderness = hidden.stream().filter(KillRecord::isWilderness).count();
+		return "<html>Let everybody see " + what + " on the website now?<br>"
+			+ "They show your gear, your timeline and where you stood. You can't hide them again."
+			+ (wilderness == 0 ? "" : "<br><br><b>" + wilderness + " from the Wilderness:</b> other players could see that you were just there.")
+			+ "</html>";
+	}
+
+	/** The server answered, whether it worked or not. Safe to call from any thread. */
+	public void publishedAll()
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			publishingAll = false;
+			rebuild();
+			if (shown != null)
+			{
+				showAgain();
+			}
+		});
 	}
 
 	/** Also when the website is off: somebody who stops using them is who wants their data deleted. */
@@ -306,6 +397,7 @@ public class RuneParserPanel extends PluginPanel
 			turnOn.setVisible(!on);
 			site.setVisible(hasSite);
 			myData.setVisible(hasSite);
+			showPublishAll();
 			showBanner();
 			if (shown != null)
 			{
@@ -344,11 +436,6 @@ public class RuneParserPanel extends PluginPanel
 	public void onActivate()
 	{
 		rebuild();
-	}
-
-	private static boolean isBoostChange(TimelineEvent event)
-	{
-		return !"Hitpoints".equals(event.getSkill()) && !"Prayer".equals(event.getSkill());
 	}
 
 	/** Safe to call from any thread. */
@@ -613,15 +700,32 @@ public class RuneParserPanel extends PluginPanel
 			buttons.add(website, BorderLayout.EAST);
 		}
 		header.add(buttons, BorderLayout.NORTH);
+		if (!events.isEmpty())
+		{
+			JButton watch = new JButton("Watch replay");
+			watch.setToolTipText("Play this fight back in its own window, from above or in 3D");
+			watch.addActionListener(e -> actions.watch(r));
+			header.add(watch, BorderLayout.CENTER);
+		}
 
 		JPanel summary = column();
 		summary.add(text(r.getBoss() + "  " + DurationParser.format(r.getDurationSeconds()), Color.WHITE, true));
 		summary.add(text(LuckText.twoDecimals(r.getDps()) + " DPS, " + QuantityFormatter.formatNumber(r.getDamage()) + " dmg",
 			ColorScheme.LIGHT_GRAY_COLOR, false));
+		if (r.isDied())
+		{
+			summary.add(text(failedLine(r), ColorScheme.PROGRESS_ERROR_COLOR, false));
+		}
+		if (r.getTally() != null)
+		{
+			addComparison(summary, new Comparison(r, r.getTally(), kills));
+		}
 		if (r.getServerKillId() != null)
 		{
-			addPublishing(summary, r.getPublicAt(), r.getNotRanked(), r.getWaiting(), "kill", () -> actions.publish(r));
+			addPublishing(summary, r.getPublicAt(), r.isDied() ? null : r.getNotRanked(), r.getWaiting(), r.isDied() ? "failed kill" : "kill",
+				() -> actions.publish(r));
 		}
+		addSending(summary, r);
 		addFailedUpload(summary, r.isUploadFailed(), r.getRankingStatus(), () -> actions.uploadAgain(r));
 		header.add(summary, BorderLayout.SOUTH);
 
@@ -629,6 +733,10 @@ public class RuneParserPanel extends PluginPanel
 		if (events.isEmpty())
 		{
 			rows.add(text("No timeline was saved for this kill.", ColorScheme.LIGHT_GRAY_COLOR, false));
+		}
+		else if (r.isDied())
+		{
+			addLastHits(rows, events);
 		}
 
 		Map<Integer, String> names = npcNames(events);
@@ -642,15 +750,8 @@ public class RuneParserPanel extends PluginPanel
 					: "The rest of this long fight isn't shown here.", ColorScheme.LIGHT_GRAY_COLOR));
 				break;
 			}
-			if (TimelineEvent.POSITION.equals(event.getType()) || TimelineEvent.NPC.equals(event.getType())
-				|| TimelineEvent.EFFECT.equals(event.getType()) || TimelineEvent.MISSILE.equals(event.getType()))
+			if (!TimelineText.isInWords(event))
 			{
-				// Positions are for the replay on the website
-				continue;
-			}
-			if (TimelineEvent.LEVEL.equals(event.getType()) && !isBoostChange(event))
-			{
-				// Hitpoints and prayer points change all the time; the website draws them as lines
 				continue;
 			}
 			if (TimelineEvent.HP.equals(event.getType()))
@@ -673,6 +774,52 @@ public class RuneParserPanel extends PluginPanel
 		view.add(header, BorderLayout.NORTH);
 		view.add(rows, BorderLayout.CENTER);
 		return view;
+	}
+
+	/** What the kill cost you, next to what your earlier ones did. */
+	private static void addComparison(JPanel summary, Comparison compared)
+	{
+		if (compared.getKills() == 0)
+		{
+			summary.add(text(compared.getTicksLost().getText() + ", " + compared.getDamageTaken().getText(), ColorScheme.LIGHT_GRAY_COLOR, false));
+			return;
+		}
+		JLabel heading = text("Compared with the " + compared.getKills() + " kills before it", Color.WHITE, false);
+		heading.setBorder(new EmptyBorder(6, 0, 0, 0));
+		summary.add(heading);
+		for (Comparison.Line line : new Comparison.Line[]{compared.getTime(), compared.getTicksLost(), compared.getDamageTaken()})
+		{
+			JLabel label = text(line.getText(), TimelineText.color(line.getVerdict()), false);
+			label.setToolTipText(TimelineText.comparedWith(compared));
+			summary.add(label);
+		}
+	}
+
+	/** What brought you down, before everything else that happened. */
+	private static void addLastHits(JPanel rows, List<TimelineEvent> events)
+	{
+		List<TimelineEvent> hits = lastHits(events);
+		if (hits.isEmpty())
+		{
+			return;
+		}
+		rows.add(text("What hit you last", Color.WHITE, true));
+		for (TimelineEvent hit : hits)
+		{
+			rows.add(timelineRow(hit, null, true));
+		}
+		JLabel all = text("The whole fight", Color.WHITE, true);
+		all.setBorder(new EmptyBorder(8, 0, 0, 0));
+		rows.add(all);
+	}
+
+	/** The last few hits that hurt you, in the order they came. */
+	static List<TimelineEvent> lastHits(List<TimelineEvent> events)
+	{
+		List<TimelineEvent> hits = events.stream()
+			.filter(event -> TimelineEvent.TAKEN.equals(event.getType()) && event.getAmount() != null && event.getAmount() > 0)
+			.collect(Collectors.toList());
+		return hits.subList(Math.max(0, hits.size() - LAST_HITS), hits.size());
 	}
 
 	/** The names of the fight's monsters by index; the first position of each carries its name. */
@@ -714,6 +861,7 @@ public class RuneParserPanel extends PluginPanel
 
 	private void rebuild()
 	{
+		showPublishAll();
 		raidList.removeAll();
 		for (RaidRecord raid : raids)
 		{
@@ -751,9 +899,13 @@ public class RuneParserPanel extends PluginPanel
 		title.add(text(r.getBoss() + (r.getKillCount() != null ? " #" + r.getKillCount() : ""), Color.WHITE, true), BorderLayout.CENTER);
 		title.add(text(DurationParser.format(r.getDurationSeconds()), Color.WHITE, true), BorderLayout.EAST);
 		lines.add(title);
+		if (r.isDied())
+		{
+			lines.add(text(failedLine(r), ColorScheme.PROGRESS_ERROR_COLOR, false));
+		}
 
 		String damage = LuckText.twoDecimals(r.getDps()) + " DPS, " + QuantityFormatter.formatNumber(r.getDamage()) + " dmg";
-		if (r.getOthersDamage() > 0)
+		if (r.getOthersDamage() > 0 && !r.isSolo())
 		{
 			damage += " (" + Math.round(100.0 * r.getDamage() / (r.getDamage() + r.getOthersDamage())) + "% of team)";
 		}
@@ -785,7 +937,8 @@ public class RuneParserPanel extends PluginPanel
 
 		JPanel row = new JPanel(new BorderLayout());
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		row.setBorder(new CompoundBorder(new MatteBorder(0, 4, 0, 0, LuckText.rankColor(rank)), new EmptyBorder(6, 8, 6, 8)));
+		Color side = r.isDied() ? ColorScheme.PROGRESS_ERROR_COLOR : LuckText.rankColor(rank);
+		row.setBorder(new CompoundBorder(new MatteBorder(0, 4, 0, 0, side), new EmptyBorder(6, 8, 6, 8)));
 		row.add(lines, BorderLayout.CENTER);
 		if (r.isModelMismatch())
 		{
@@ -816,6 +969,11 @@ public class RuneParserPanel extends PluginPanel
 		return row;
 	}
 
+	static String failedLine(KillRecord r)
+	{
+		return "You died" + (r.getBossLeft() == null ? "" : ", boss at " + r.getBossLeft() + "%");
+	}
+
 	private static String rankLine(KillRecord r)
 	{
 		if (r.isUploadFailed())
@@ -825,6 +983,10 @@ public class RuneParserPanel extends PluginPanel
 		if (r.getRankingStatus() != null)
 		{
 			return r.getRankingStatus();
+		}
+		if (r.isDied())
+		{
+			return "On the website, never ranked";
 		}
 		if (r.isRoom())
 		{
@@ -862,9 +1024,10 @@ public class RuneParserPanel extends PluginPanel
 
 	private static String tooltip(KillRecord r)
 	{
-		StringBuilder sb = new StringBuilder("<html>Click for the tick-by-tick timeline<br>");
-		sb.append(r.isOfficialDuration() ? "Time from the game's timer" : "Time from first hitsplat to death");
-		sb.append("<br>").append(r.isSolo() ? "Solo kill" : "Group kill");
+		StringBuilder sb = new StringBuilder("<html>Click for the timeline and the replay<br>");
+		sb.append(r.isOfficialDuration() ? "Time from the game's timer" : r.isDied() ? "Time from first hitsplat until you died"
+			: "Time from first hitsplat to death");
+		sb.append("<br>").append(r.isDied() ? "Failed kill" : r.isSolo() ? "Solo kill" : "Group kill");
 		if (r.getAttacksCounted() > 0)
 		{
 			sb.append("<br>Luck: ").append(LuckText.ordinal(r.getLuckPercentile())).append(" pct over ")
@@ -958,6 +1121,26 @@ public class RuneParserPanel extends PluginPanel
 				summary.add(wrapped(what + reason, ColorScheme.PROGRESS_INPROGRESS_COLOR));
 			}
 		}
+	}
+
+	/** For a failed kill that's only on this computer: a button to send just this one. */
+	private void addSending(JPanel summary, KillRecord r)
+	{
+		if (!r.isSendable())
+		{
+			return;
+		}
+		summary.add(wrapped("Only on this computer. Send it to have it on the website too; it shows on your page there once it's public. "
+			+ "The setting \"Send failed kills too\" sends them all.", ColorScheme.LIGHT_GRAY_COLOR));
+		JButton send = new JButton("Send to the website");
+		send.setToolTipText(rankingsOn ? "Send this failed kill. It's never ranked" : TURN_ON_FIRST);
+		send.setEnabled(rankingsOn);
+		send.addActionListener(e ->
+		{
+			actions.send(r);
+			showList();
+		});
+		summary.add(send);
 	}
 
 	/** Why an upload didn't get through, with a button to try again. */

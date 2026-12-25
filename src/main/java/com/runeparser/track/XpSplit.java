@@ -320,19 +320,33 @@ final class XpSplit
 		}
 		List<Double> samples = ratios.computeIfAbsent(type, t -> new ArrayList<>());
 		Double xpPerDamage = xpPerDamage(type);
+		int sample = -1;
 		if (learn && samples.size() < MAX_SAMPLES)
 		{
+			sample = samples.size();
 			samples.add(xp / (double) sum);
 		}
 		if (xpPerDamage == null && hitTick >= 0 && hitsplats.size() >= 2)
 		{
-			waiting.add(new Waiting(hitTick, hitsplats, xp, type, npcIndex));
+			waiting.add(new Waiting(hitTick, hitsplats, xp, type, npcIndex, sample));
 		}
 		if (xpPerDamage == null || hitsplats.size() < 2)
 		{
 			return Collections.emptyList();
 		}
-		return removeExcess(hitsplats, sum - xp / xpPerDamage);
+		List<Integer> removed = removeExcess(hitsplats, sum - xp / xpPerDamage);
+		relearn(type, sample, xp, hitsplats, removed);
+		return removed;
+	}
+
+	/** Corrects what an attack taught about the XP per damage, now that some of its hitsplats weren't its own. */
+	private void relearn(CombatType type, int sample, int xp, List<Integer> own, List<Integer> removed)
+	{
+		int damage = own.stream().mapToInt(Integer::intValue).sum();
+		if (sample >= 0 && !removed.isEmpty() && damage > 0)
+		{
+			ratios.get(type).set(sample, xp / (double) damage);
+		}
 	}
 
 	/**
@@ -374,6 +388,7 @@ final class XpSplit
 				sum += hit;
 			}
 			List<Integer> removed = removeExcess(attack.hitsplats, sum - attack.xp / xpPerDamage);
+			relearn(attack.type, attack.sample, attack.xp, attack.hitsplats, removed);
 			if (!removed.isEmpty())
 			{
 				splits.add(new Split(attack.tick, removed, attack.npcIndex));
@@ -474,14 +489,17 @@ final class XpSplit
 		final int xp;
 		final CombatType type;
 		final int npcIndex;
+		/** Where the XP per damage it taught is, or -1. */
+		final int sample;
 
-		Waiting(int tick, List<Integer> hitsplats, int xp, CombatType type, int npcIndex)
+		Waiting(int tick, List<Integer> hitsplats, int xp, CombatType type, int npcIndex, int sample)
 		{
 			this.tick = tick;
 			this.hitsplats = hitsplats;
 			this.xp = xp;
 			this.type = type;
 			this.npcIndex = npcIndex;
+			this.sample = sample;
 		}
 	}
 

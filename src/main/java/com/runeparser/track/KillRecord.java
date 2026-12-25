@@ -6,7 +6,7 @@ import lombok.Data;
 
 /**
  * One finished kill: time, damage, the setup used, how lucky it was, and (once the rankings
- * server answers) how it compares with other players.
+ * server answers) how it compares with other players. Or a failed one, where you died.
  */
 @Data
 public class KillRecord
@@ -23,6 +23,10 @@ public class KillRecord
 	private Integer raidLevel;
 	private long timestamp;
 	private Integer killCount;
+	/** A failed kill: you died, alone. It's never ranked and doesn't count as a kill. */
+	private boolean died;
+	/** The percentage of its hitpoints the boss had left when you died; null when it isn't known. */
+	private Integer bossLeft;
 
 	/* Performance */
 	private double durationSeconds;
@@ -42,6 +46,8 @@ public class KillRecord
 	 * of your attacks could be calculated.
 	 */
 	private Double setupDps;
+	/** What it cost you; null until it's counted, and for a kill without a timeline. */
+	private Tally tally;
 
 	/* Luck over the attacks we could calculate */
 	private int attacksCounted;
@@ -85,6 +91,8 @@ public class KillRecord
 	private String rankingStatus;
 	/** The upload didn't get through and can be sent again. */
 	private boolean uploadFailed;
+	/** A failed kill that was only kept here, as you chose; you can still send it by hand. */
+	private boolean sendable;
 	/** The kill's id on the rankings server, for linking to its page. */
 	private Long serverKillId;
 	/** Unix time (seconds) the kill shows on the public site; null when it already did or is unknown. */
@@ -98,5 +106,13 @@ public class KillRecord
 
 	/* Tick-by-tick timeline. Saved to its own file, so it's transient here (kept out of the config). */
 	private int timelineEvents;
+	/** The website's ticket for this fight, see {@link LiveFight}. */
+	private String ticket;
+	/** Your XP in the combat skills when it started, by the skills' names. */
+	private Map<String, Integer> experience;
+	/** Until it's uploaded: the ticket can still be on its way when the fight is over. */
+	private transient LiveFight live;
 	private transient List<TimelineEvent> timeline;
+	/** What you and the boss looked like, for the 3D replay. Saved next to the timeline and never uploaded. */
+	private transient List<LookEvent> looks;
 }

@@ -37,6 +37,7 @@ public class RankingClientTest
 	private HttpServer server;
 	private String address;
 	private final BlockingQueue<String> requests = new LinkedBlockingQueue<>();
+	private final BlockingQueue<String> callers = new LinkedBlockingQueue<>();
 	private final BlockingQueue<Object> answers = new LinkedBlockingQueue<>();
 	private int status = 200;
 	private String body = "{\"killId\": 7}";
@@ -52,6 +53,7 @@ public class RankingClientTest
 		server.createContext("/", exchange ->
 		{
 			requests.add(exchange.getRequestURI() + " " + exchange.getRequestHeaders().getFirst("Authorization"));
+			callers.add(String.valueOf(exchange.getRequestHeaders().getFirst("User-Agent")));
 			exchange.getRequestBody().readAllBytes();
 			exchange.getResponseHeaders().add("Location", address + "/elsewhere");
 			byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
@@ -135,6 +137,20 @@ public class RankingClientTest
 	{
 		assertEquals(Long.valueOf(7), ((RankingResult) submit(address)).getKillId());
 		assertEquals("/api/kills Bearer " + UploadToken.forServer(SECRET, "localhost"), requests.poll());
+	}
+
+	@Test
+	public void everyRequestSaysWhoIsCalling() throws Exception
+	{
+		submit(address);
+		type = "application/zip";
+		download(file("mine.zip"));
+		assertEquals(2, callers.size());
+		for (String caller : callers)
+		{
+			assertEquals(RankingClient.USER_AGENT, caller);
+			assertTrue(caller, caller.contains("RuneParser") && caller.contains("https://github.com/"));
+		}
 	}
 
 	@Test

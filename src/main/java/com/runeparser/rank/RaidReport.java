@@ -3,6 +3,7 @@ package com.runeparser.rank;
 import com.runeparser.track.RaidRecord;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import lombok.Data;
 
 /**
@@ -25,6 +26,12 @@ public class RaidReport
 	private boolean officialTotal;
 	private Double challengeSeconds;
 	private int damage;
+	/** The game's own count of these runs after this one, or null. */
+	private Integer killCount;
+	/** The website's ticket for this run, see {@link com.runeparser.track.LiveFight}. */
+	private String ticket;
+	/** Your XP when it started, only together with your name: the hiscores have to agree with it. */
+	private Map<String, Integer> experience;
 	/** How long the server keeps it off the public site, in minutes. */
 	private Integer publishAfterMinutes;
 	private List<SplitReport> splits = new ArrayList<>();
@@ -52,6 +59,8 @@ public class RaidReport
 		report.setOfficialTotal(record.isOfficialTotal());
 		report.setChallengeSeconds(record.getChallengeSeconds());
 		report.setDamage(record.getDamage());
+		report.setKillCount(record.getCompletionCount());
+		report.setTicket(record.getTicket());
 		for (RaidRecord.Split split : record.getSplits())
 		{
 			SplitReport s = new SplitReport();

@@ -5,14 +5,21 @@ import com.google.inject.Provides;
 import com.runeparser.calc.CalcOptions;
 import com.runeparser.calc.MonsterRepository;
 import com.runeparser.rank.RankingClient;
+import com.runeparser.replay.GameModels;
+import com.runeparser.replay.GamePictures;
+import com.runeparser.replay.Replay;
+import com.runeparser.replay.ReplayWindow;
+import com.runeparser.track.Comparison;
 import com.runeparser.track.FightTracker;
 import com.runeparser.track.ItemNames;
 import com.runeparser.track.KillHistory;
 import com.runeparser.track.KillRecord;
 import com.runeparser.track.LoadoutCapture;
+import com.runeparser.track.LookEvent;
 import com.runeparser.track.RaidHistory;
 import com.runeparser.track.RaidRecord;
 import com.runeparser.track.RaidTracker;
+import com.runeparser.track.Tally;
 import com.runeparser.track.TimelineEvent;
 import com.runeparser.track.TimelineRecorder;
 import com.runeparser.track.TimelineStore;
@@ -20,10 +27,17 @@ import com.runeparser.ui.Icons;
 import com.runeparser.ui.RuneParserPanel;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
+import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
@@ -31,9 +45,13 @@ import net.runelite.api.GameState;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameObjectDespawned;
+import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GraphicsObjectCreated;
+import net.runelite.api.events.GroundObjectDespawned;
+import net.runelite.api.events.GroundObjectSpawned;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.NpcChanged;
@@ -43,6 +61,8 @@ import net.runelite.api.events.OverheadTextChanged;
 import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WallObjectDespawned;
+import net.runelite.api.events.WallObjectSpawned;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
@@ -52,6 +72,8 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.game.SkillIconManager;
+import net.runelite.client.game.SpriteManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
@@ -63,7 +85,7 @@ import okhttp3.OkHttpClient;
 @Slf4j
 @PluginDescriptor(
 	name = "RuneParser",
-	description = "Watch your own boss kills back tick by tick, and see what to do better next time",
+	description = "Shows you what to do better after a boss kill, and replays the moments that cost you the most",
 	tags = {"boss", "pvm", "raids", "timeline", "replay", "dps", "damage", "prayer", "parse"},
 	internalName = "runeparser"
 )
@@ -82,6 +104,12 @@ public class RuneParserPlugin extends Plugin
 
 	@Inject
 	private ItemManager itemManager;
+
+	@Inject
+	private SpriteManager spriteManager;
+
+	@Inject
+	private SkillIconManager skillIconManager;
 
 	@Inject
 	private ChatMessageManager chatMessageManager;
@@ -113,6 +141,12 @@ public class RuneParserPlugin extends Plugin
 	private ChatLines chat;
 	private RuneParserPanel panel;
 	private NavigationButton navButton;
+	private MonsterRepository monsters;
+	/* The replay, from the first time it's opened. Swing thread only, but for stopping the models. */
+	private ReplayWindow replayWindow;
+	private volatile GameModels replayModels;
+	/** Whether a fight was going on when the replay was last told. Client thread only. */
+	private boolean fighting;
 	/** False once the plugin is stopped: work that was still queued for the client thread is skipped then. */
 	private volatile boolean running;
 
@@ -121,7 +155,6 @@ public class RuneParserPlugin extends Plugin
 	{
 		LegacyConfig.moveSettings(configManager);
 
-		MonsterRepository monsters;
 		try (InputStream in = RuneParserPlugin.class.getResourceAsStream("monsters.json"))
 		{
 			if (in == null)
@@ -141,10 +174,13 @@ public class RuneParserPlugin extends Plugin
 
 		ItemNames itemNames = new ItemNames(itemManager);
 		tracker = new FightTracker(client, new LoadoutCapture(client, itemManager::getItemStats, itemNames),
-			new TimelineRecorder(client, itemNames), monsters, this::calcOptions, this::handleKill);
+			new TimelineRecorder(client, itemNames), itemNames, monsters, this::calcOptions, this::handleKill);
 		raidTracker = new RaidTracker(client, this::handleRaid, rankings::onRaidNotCompleted, tracker::onRaidCompleted,
 			tracker::isRaidKillPending);
 		tracker.setRaidListener(raidTracker::onRaidActivity);
+		tracker.setStartListener(rankings::onStart);
+		tracker.setRoomListener(timelines::saveRoom);
+		raidTracker.setStartListener(rankings::onStart);
 		tracker.setUpdateListener(record -> onClientThread(this::saveKills));
 
 		panel = new RuneParserPanel(new PanelActions());
@@ -169,6 +205,8 @@ public class RuneParserPlugin extends Plugin
 		rankings.stop();
 		clientToolbar.removeNavigation(navButton);
 		navButton = null;
+		fighting = false;
+		SwingUtilities.invokeLater(this::closeReplay);
 	}
 
 	/** Null when RuneLite can't give the plugin a folder; timelines are then only kept until you log out. */
@@ -297,6 +335,63 @@ public class RuneParserPlugin extends Plugin
 	{
 		tracker.onGameTick();
 		raidTracker.onGameTick();
+		if (tracker.isInCombat() != fighting)
+		{
+			fighting = !fighting;
+			boolean now = fighting;
+			SwingUtilities.invokeLater(() ->
+			{
+				if (replayWindow != null)
+				{
+					replayWindow.setFighting(now);
+				}
+			});
+		}
+	}
+
+	/** Swing thread only. */
+	private void showReplay(Replay replay, Comparison compared, boolean inFight)
+	{
+		if (!running)
+		{
+			return;
+		}
+		if (replayWindow == null)
+		{
+			GamePictures pictures = new GamePictures(itemManager, spriteManager, skillIconManager, monsters::idOf, this::refreshReplay);
+			replayModels = new GameModels(client, clientThread, () ->
+			{
+				if (replayWindow != null)
+				{
+					replayWindow.refreshView();
+				}
+			});
+			pictures.setModels(replayModels);
+			replayWindow = new ReplayWindow(pictures, replayModels, configManager.getConfiguration(RuneParserConfig.GROUP, RuneParserConfig.REPLAY_TILES_KEY),
+				tiles -> configManager.setConfiguration(RuneParserConfig.GROUP, RuneParserConfig.REPLAY_TILES_KEY, tiles));
+			replayWindow.setLocationRelativeTo(SwingUtilities.getWindowAncestor(panel));
+		}
+		replayWindow.setFighting(inFight);
+		replayWindow.open(replay, compared);
+	}
+
+	private void refreshReplay()
+	{
+		if (replayWindow != null)
+		{
+			replayWindow.refresh();
+		}
+	}
+
+	private void closeReplay()
+	{
+		if (replayWindow != null)
+		{
+			replayModels.stop();
+			replayModels = null;
+			replayWindow.dispose();
+			replayWindow = null;
+		}
 	}
 
 	@Subscribe
@@ -318,6 +413,42 @@ public class RuneParserPlugin extends Plugin
 	}
 
 	@Subscribe
+	public void onGameObjectSpawned(GameObjectSpawned event)
+	{
+		tracker.onSceneChanged();
+	}
+
+	@Subscribe
+	public void onGameObjectDespawned(GameObjectDespawned event)
+	{
+		tracker.onSceneChanged();
+	}
+
+	@Subscribe
+	public void onWallObjectSpawned(WallObjectSpawned event)
+	{
+		tracker.onSceneChanged();
+	}
+
+	@Subscribe
+	public void onWallObjectDespawned(WallObjectDespawned event)
+	{
+		tracker.onSceneChanged();
+	}
+
+	@Subscribe
+	public void onGroundObjectSpawned(GroundObjectSpawned event)
+	{
+		tracker.onSceneChanged();
+	}
+
+	@Subscribe
+	public void onGroundObjectDespawned(GroundObjectDespawned event)
+	{
+		tracker.onSceneChanged();
+	}
+
+	@Subscribe
 	public void onActorDeath(ActorDeath event)
 	{
 		if (event.getActor() == client.getLocalPlayer())
@@ -330,7 +461,8 @@ public class RuneParserPlugin extends Plugin
 	public void onChatMessage(ChatMessage event)
 	{
 		tracker.onChatMessage(event.getType(), event.getMessage());
-		if (event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.FRIENDSCHATNOTIFICATION)
+		if (event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM
+			|| event.getType() == ChatMessageType.FRIENDSCHATNOTIFICATION)
 		{
 			raidTracker.onChatMessage(Text.removeTags(event.getMessage()));
 		}
@@ -359,6 +491,64 @@ public class RuneParserPlugin extends Plugin
 		}
 		panel.setLoggedIn(history.isLoggedIn());
 		showRecords();
+		addTallies(new ArrayDeque<>(history.withoutTally()), new IdentityHashMap<>());
+	}
+
+	/** Counts what older kills cost you, one at a time so that nothing else has to wait for all of them. */
+	private void addTallies(Queue<KillRecord> left, Map<KillRecord, Tally> counted)
+	{
+		if (!running)
+		{
+			return;
+		}
+		KillRecord record = left.poll();
+		if (record != null)
+		{
+			timelines.load(record.getId(), timeline ->
+			{
+				try
+				{
+					if (!timeline.isEmpty())
+					{
+						counted.put(record, Replay.tallyOf(record, timeline));
+					}
+				}
+				finally
+				{
+					// A damaged timeline only costs its own kill
+					addTallies(left, counted);
+				}
+			});
+		}
+		else if (!counted.isEmpty())
+		{
+			onClientThread(() ->
+			{
+				counted.forEach(KillRecord::setTally);
+				saveKills();
+				counted.keySet().forEach(panel::refresh);
+			});
+		}
+	}
+
+	/** Counts what a new kill cost you. That goes through the whole fight, so not on the client thread. */
+	private void addTally(KillRecord record)
+	{
+		if (record.getTimeline() == null)
+		{
+			return;
+		}
+		List<TimelineEvent> timeline = new ArrayList<>(record.getTimeline());
+		executor.execute(() ->
+		{
+			Tally tally = Replay.tallyOf(record, timeline);
+			onClientThread(() ->
+			{
+				record.setTally(tally);
+				saveKills();
+				panel.refresh(record);
+			});
+		});
 	}
 
 	private void showRecords()
@@ -391,9 +581,12 @@ public class RuneParserPlugin extends Plugin
 		}
 
 		record.setRankingStatus(rankings.statusOfNew(record));
+		record.setSendable(rankings.isLeftToYou(record));
 		timelines.save(record.getId(), record.getTimeline());
+		timelines.saveLooks(record.getId(), record.getLooks());
 		timelines.delete(history.add(record, config.historySize()));
 		panel.setRecords(history.snapshot());
+		addTally(record);
 
 		if (config.chatSummary())
 		{
@@ -502,6 +695,35 @@ public class RuneParserPlugin extends Plugin
 		}
 
 		@Override
+		public void watch(KillRecord record)
+		{
+			List<TimelineEvent> timeline = record.getTimeline();
+			if (timeline != null)
+			{
+				show(record, timeline, record.getLooks() == null ? Collections.emptyList() : record.getLooks());
+			}
+			else
+			{
+				timelines.load(record.getId(), events -> timelines.loadLooks(record.getId(), looks -> show(record, events, looks)));
+			}
+		}
+
+		private void show(KillRecord record, List<TimelineEvent> timeline, List<LookEvent> looks)
+		{
+			timelines.loadRooms(looks, rooms ->
+			{
+				// Here rather than on the threads the game or the window need: a room has a lot in it
+				Replay replay = new Replay(record, timeline, looks, rooms);
+				onClientThread(() ->
+				{
+					boolean inFight = tracker.isInCombat();
+					Comparison compared = new Comparison(record, replay.getTally(), history.snapshot());
+					SwingUtilities.invokeLater(() -> showReplay(replay, compared, inFight));
+				});
+			});
+		}
+
+		@Override
 		public void openSite()
 		{
 			panel.showProblem(OPEN_FAILED, rankings.openSite());
@@ -537,6 +759,22 @@ public class RuneParserPlugin extends Plugin
 				panel.refresh(record);
 				panel.showProblem(PUBLISH_FAILED, error);
 			}));
+		}
+
+		@Override
+		public void publishAll(List<KillRecord> kills, List<RaidRecord> runs)
+		{
+			onClientThread(() -> rankings.publishAll(kills, runs, error ->
+			{
+				panel.publishedAll();
+				panel.showProblem("Could not publish all of it", error);
+			}));
+		}
+
+		@Override
+		public void send(KillRecord record)
+		{
+			onClientThread(() -> rankings.send(record));
 		}
 
 		@Override

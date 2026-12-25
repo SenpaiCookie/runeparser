@@ -3,6 +3,7 @@ package com.runeparser;
 import com.runeparser.calc.MonsterRepository;
 import com.runeparser.rank.DeletedData;
 import com.runeparser.rank.KillReport;
+import com.runeparser.rank.PublishResult;
 import com.runeparser.rank.RaidRankingResult;
 import com.runeparser.rank.RaidReport;
 import com.runeparser.rank.RankingClient;
@@ -11,12 +12,16 @@ import com.runeparser.rank.UploadToken;
 import com.runeparser.track.ImpossibleHits;
 import com.runeparser.track.KillHistory;
 import com.runeparser.track.KillRecord;
+import com.runeparser.track.LiveFight;
 import com.runeparser.track.RaidHistory;
 import com.runeparser.track.RaidRecord;
 import com.runeparser.track.TimelineStore;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
@@ -44,6 +49,7 @@ class Rankings
 	private static final String OFF = "Not sent to the website";
 	/** What {@link #OFF} was in records saved by earlier versions. */
 	private static final Set<String> OLD_OFF = Set.of("Rankings off", "Not uploaded (rankings were off)");
+	private static final String FAILED_KEPT = "Only on this computer";
 	private static final String OTHER_WORLD = "Not uploaded: not a normal world";
 	private static final String UNKNOWN_BOSS = "Not uploaded: unknown boss";
 	private static final String UPLOADING = "Uploading...";
@@ -136,6 +142,7 @@ class Rankings
 			if (waiting.getId() != null && waiting.getId().equals(loaded.getId()))
 			{
 				loaded.setTimeline(waiting.getTimeline());
+				loaded.setLooks(waiting.getLooks());
 				waitingForRaid.set(i, loaded);
 				return true;
 			}
@@ -161,7 +168,18 @@ class Rankings
 	private String notUploaded(KillRecord kill)
 	{
 		String why = notUploaded();
-		return why == null && !monsters.isKnownBoss(kill.getBoss()) ? UNKNOWN_BOSS : why;
+		if (why == null && !monsters.isKnownBoss(kill.getBoss()))
+		{
+			return UNKNOWN_BOSS;
+		}
+		return why == null && kill.isDied() && !config.uploadFailedKills() ? FAILED_KEPT : why;
+	}
+
+	/** Whether a new kill is a failed one that isn't sent by itself, but can be when the player wants to. */
+	boolean isLeftToYou(KillRecord kill)
+	{
+		String why = kill.isDied() && monsters.isKnownBoss(kill.getBoss()) ? notUploaded(kill) : null;
+		return FAILED_KEPT.equals(why) || OFF.equals(why);
 	}
 
 	private String notUploaded(RaidRecord run)
@@ -173,6 +191,41 @@ class Rankings
 	private boolean isNormalWorld()
 	{
 		return RuneScapeProfileType.getCurrent(client) == RuneScapeProfileType.STANDARD;
+	}
+
+	/**
+	 * A fight or raid started. The website only ranks what was sent right after it, so it has to know now; a second try
+	 * gets past a moment without internet. When there's no ticket the kill still gets its page.
+	 */
+	void onStart(LiveFight fight)
+	{
+		if (notUploaded() == null)
+		{
+			askForTicket(fight, true);
+		}
+	}
+
+	private void askForTicket(LiveFight fight, boolean again)
+	{
+		if (client.getAccountHash() == -1 || !kills.isLoggedIn())
+		{
+			return;
+		}
+		Account account = account(null, error -> log.debug("No ticket for {}: {}", fight.getName(), error));
+		if (account == null)
+		{
+			return;
+		}
+		server.start(config.serverUrl(), account.secret, account.playerId, fight.getName(),
+			result -> onClientThread(() -> fight.setTicket(result.getTicket())),
+			error ->
+			{
+				log.debug("No ticket for {}: {}", fight.getName(), error);
+				if (again)
+				{
+					onClientThread(() -> askForTicket(fight, false));
+				}
+			});
 	}
 
 	/** The status a new kill starts with; {@link #onKill} does the rest once it's saved. */
@@ -217,6 +270,12 @@ class Rankings
 			}
 			it.remove();
 			kill.setRunId(run.getId());
+			kill.setLive(run.getLive());
+			if (run.getTeamSize() == 1)
+			{
+				// Damage that wasn't yours came from the room itself then, like the Wardens' siphons
+				kill.setSolo(true);
+			}
 			if (why == null)
 			{
 				upload(kill);
@@ -263,6 +322,22 @@ class Rankings
 			return;
 		}
 		kill.setUploadFailed(false);
+		uploadSaved(kill);
+	}
+
+	/** "Send to the website" on a failed kill that was only kept here. */
+	void send(KillRecord kill)
+	{
+		if (!kills.contains(kill) || !kill.isSendable() || !config.uploadKills())
+		{
+			return;
+		}
+		kill.setSendable(false);
+		uploadSaved(kill);
+	}
+
+	private void uploadSaved(KillRecord kill)
+	{
 		kill.setRankingStatus(UPLOADING);
 		onKillsChanged.run();
 		if (kill.getTimeline() != null)
@@ -325,9 +400,15 @@ class Rankings
 		{
 			return;
 		}
+		if (kill.getTicket() == null && kill.getLive() != null)
+		{
+			kill.setTicket(kill.getLive().getTicket());
+		}
 		KillReport report = KillReport.from(kill, account.playerId, RuneParserPlugin.PLUGIN_VERSION,
 			LuckText.hasLuck(kill, config.minAttacks()));
 		report.setPlayerName(account.name);
+		// Without your name it would say who you are, as the hiscores can be searched for it
+		report.setExperience(account.name == null ? null : kill.getExperience());
 		report.setPublishAfterMinutes(config.publishDelay().minutesFor(kill.isWilderness()));
 		release(kill);
 		server.submit(config.serverUrl(), account.secret, report,
@@ -342,8 +423,13 @@ class Rankings
 		{
 			return;
 		}
+		if (run.getTicket() == null && run.getLive() != null)
+		{
+			run.setTicket(run.getLive().getTicket());
+		}
 		RaidReport report = RaidReport.from(run, account.playerId, RuneParserPlugin.PLUGIN_VERSION);
 		report.setPlayerName(account.name);
+		report.setExperience(account.name == null ? null : run.getExperience());
 		report.setPublishAfterMinutes(config.publishDelay().minutesFor(false));
 		server.submitRaid(config.serverUrl(), account.secret, report,
 			result -> onClientThread(() -> ranked(run, result)),
@@ -373,7 +459,7 @@ class Rankings
 		kill.setWaiting(RankingClient.readable(result.getWaiting()));
 		kill.setRankingStatus(null);
 		onKillsChanged.run();
-		if (config.chatSummary() && kill.getRaid() == null)
+		if (config.chatSummary() && kill.getRaid() == null && !kill.isDied())
 		{
 			// Raid kills are uploaded together at the end of the run; the panel shows their ranks
 			chat.killRank(kill);
@@ -469,6 +555,63 @@ class Rankings
 				onDone.accept(null);
 			}),
 			error -> onClientThread(() -> onDone.accept(error)));
+	}
+
+	/** "Publish all": the same for all of these in one go, as far as they're still hidden. */
+	void publishAll(List<KillRecord> theseKills, List<RaidRecord> theseRuns, Consumer<String> onDone)
+	{
+		if (!config.uploadKills())
+		{
+			onDone.accept(TURN_ON_FIRST);
+			return;
+		}
+		Map<Long, KillRecord> killsById = new LinkedHashMap<>();
+		for (KillRecord kill : theseKills)
+		{
+			if (kills.contains(kill) && kill.getServerKillId() != null && PublishDelay.isHidden(kill.getPublicAt()))
+			{
+				killsById.put(kill.getServerKillId(), kill);
+			}
+		}
+		Map<Long, RaidRecord> runsById = new LinkedHashMap<>();
+		for (RaidRecord run : theseRuns)
+		{
+			if (raids.contains(run) && run.getServerRaidId() != null && PublishDelay.isHidden(run.getPublicAt()))
+			{
+				runsById.put(run.getServerRaidId(), run);
+			}
+		}
+		if (killsById.isEmpty() && runsById.isEmpty())
+		{
+			onDone.accept(null);
+			return;
+		}
+		Account account = account(onDone);
+		if (account == null)
+		{
+			return;
+		}
+		server.publishAll(config.serverUrl(), account.secret, account.playerId, new ArrayList<>(killsById.keySet()),
+			new ArrayList<>(runsById.keySet()),
+			result -> onClientThread(() -> publishedAll(killsById, runsById, result, onDone)),
+			error -> onClientThread(() -> onDone.accept(error)));
+	}
+
+	private void publishedAll(Map<Long, KillRecord> killsById, Map<Long, RaidRecord> runsById, PublishResult result, Consumer<String> onDone)
+	{
+		int asked = killsById.size() + runsById.size();
+		killsById.keySet().retainAll(result.getKills() == null ? Collections.emptyList() : result.getKills());
+		runsById.keySet().retainAll(result.getRaids() == null ? Collections.emptyList() : result.getRaids());
+		killsById.values().forEach(kill -> kill.setPublicAt(result.getPublicAt()));
+		for (RaidRecord run : runsById.values())
+		{
+			run.setPublicAt(result.getPublicAt());
+			killsOf(run).forEach(kill -> kill.setPublicAt(result.getPublicAt()));
+		}
+		onKillsChanged.run();
+		onRaidsChanged.run();
+		int missing = asked - killsById.size() - runsById.size();
+		onDone.accept(missing == 0 ? null : missing + " of the " + asked + (missing == 1 ? " is" : " are") + " no longer on the website");
 	}
 
 	/** Saves everything the server has about this account. */
@@ -681,6 +824,7 @@ class Rankings
 		if (timelines.isAvailable())
 		{
 			kill.setTimeline(null);
+			kill.setLooks(null);
 		}
 	}
 

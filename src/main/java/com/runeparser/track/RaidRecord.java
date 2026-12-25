@@ -39,6 +39,12 @@ public class RaidRecord
 	private int damage;
 	/** Ids of the boss kills recorded during the run. */
 	private List<String> bossKills = new ArrayList<>();
+	/** The website's ticket for this run, see {@link LiveFight}. */
+	private String ticket;
+	/** Your XP in the combat skills when it started, by the skills' names. */
+	private Map<String, Integer> experience;
+	/** Until it's uploaded: the ticket can still be on its way when the run is over. */
+	private transient LiveFight live;
 
 	/* Filled in by the rankings server */
 	private Double rankPercentile;

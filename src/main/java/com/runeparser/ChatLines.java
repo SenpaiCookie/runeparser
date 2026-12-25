@@ -29,13 +29,18 @@ class ChatLines
 
 	void killSummary(KillRecord record, int minAttacksForLuck)
 	{
+		if (record.isDied())
+		{
+			send(start().append(failedSummary(record)));
+			return;
+		}
 		String damage = QuantityFormatter.formatNumber(record.getDamage());
 		if (record.getOthersDamage() > 0)
 		{
 			int total = record.getDamage() + record.getOthersDamage();
 			damage += " of " + QuantityFormatter.formatNumber(total) + " (" + Math.round(100.0 * record.getDamage() / total) + "%)";
 		}
-		if (!record.isSolo())
+		if (record.getTeamSize() > 1)
 		{
 			damage += " in a group of " + record.getTeamSize();
 		}
@@ -62,6 +67,13 @@ class ChatLines
 			message.append(" " + LuckText.mismatch(record));
 		}
 		send(message);
+	}
+
+	static String failedSummary(KillRecord record)
+	{
+		return "You died to " + record.getBoss() + " after " + DurationParser.format(record.getDurationSeconds())
+			+ (record.getBossLeft() == null ? "" : ", with " + record.getBossLeft() + "% of its hitpoints left")
+			+ ". The side panel shows what hit you.";
 	}
 
 	void killRank(KillRecord record)

@@ -324,7 +324,7 @@ public class DamageCalculatorTest
 		Loadout loadout = maxedNoGear()
 			.magicBonus(100)
 			.magicDamagePercent(10)
-			.weaponCategory(WeaponCategory.TUMEKENS_SHADOW)
+			.weaponCategory(WeaponCategory.POWERED_STAFF)
 			.styleIndex(0)
 			.weaponName("Tumeken's shadow")
 			.build();
